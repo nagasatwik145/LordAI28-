@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { requireSupabaseRequestAuth } from "@/integrations/supabase/auth-middleware";
 import { apiErrorResponse } from "@/lib/api-error";
-import { isFishVoiceIdFormat } from "@/lib/voice/fish-voice-catalog";
+import { LORD_DEFAULT_VOICE_ID, isFishVoiceIdFormat } from "@/lib/voice/fish-voice-catalog";
 import { normalizeSpeechText } from "@/lib/voice/speech-text";
 
 const TtsRequestSchema = z.object({
@@ -69,7 +69,12 @@ export const Route = createFileRoute("/api/voice/tts")({
               requestId,
             );
           }
-          const voiceId = parsed.data.voiceId || process.env.FISH_VOICE_ID?.trim();
+          const envVoiceId = process.env.FISH_VOICE_ID?.trim();
+          const fallbackVoiceId =
+            envVoiceId && (await isTrustedFishVoiceId(envVoiceId))
+              ? envVoiceId
+              : LORD_DEFAULT_VOICE_ID;
+          const voiceId = parsed.data.voiceId || fallbackVoiceId;
 
           const upstream = await fetch("https://api.fish.audio/v1/tts", {
             method: "POST",
@@ -104,16 +109,20 @@ export const Route = createFileRoute("/api/voice/tts")({
           }
 
           const contentType = upstream.headers.get("content-type") || "audio/mpeg";
-          const buffer = Buffer.from(await upstream.arrayBuffer());
 
-          return new Response(buffer, {
+          // Stream the Fish Audio audio to the client as it is produced instead of
+          // buffering the entire MP3 in memory. This lowers time-to-first-audio and
+          // lets playback begin while the rest of the utterance is still synthesizing.
+          const stream = new Response(upstream.body, {
             status: 200,
             headers: {
               "Content-Type": contentType,
               "Cache-Control": "no-store",
               "Accept-Ranges": "bytes",
+              Connection: "keep-alive",
             },
           });
+          return stream;
         } catch (error) {
           if (error instanceof Error && error.name === "AbortError") {
             return apiErrorResponse(

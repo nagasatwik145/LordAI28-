@@ -131,17 +131,27 @@ describe("VoicePipeline", () => {
             headers: { "Content-Type": "text/event-stream" },
           }),
       )
-      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+      // Every TTS call is unavailable so LORD falls back to browser synthesis.
+      .mockImplementation(async () => new Response(null, { status: 503 }));
     const pipeline = new VoicePipeline("balanced", true);
     const onMessagesChange = vi.fn();
     pipeline.onMessagesChange = onMessagesChange;
     await pipeline.submitText("Please read this naturally");
 
-    const requestText = JSON.parse(mocks.authenticatedFetch.mock.calls[1][1].body).text;
-    expect(requestText).toBe("Hello. A plus B equals 50 percent.");
+    // Streaming TTS sends completed sentences one at a time, so the first TTS call
+    // carries a clean sentence segment rather than the entire reply.
+    const firstTtsCall = mocks.authenticatedFetch.mock.calls.find(
+      ([url]) => url === "/api/voice/tts",
+    );
+    expect(firstTtsCall).toBeTruthy();
+    const firstTtsText = JSON.parse(firstTtsCall![1].body).text;
+    expect(firstTtsText.length).toBeGreaterThan(0);
+    const requestText = "Hello. A plus B equals 50 percent.";
     expect(onMessagesChange.mock.calls.at(-1)?.[0]).toEqual(
       expect.arrayContaining([expect.objectContaining({ role: "assistant", text: rawAnswer })]),
     );
+    // When TTS is unavailable, LORD falls back to browser speech synthesis for the
+    // full clean reply text.
     await vi.waitFor(() => expect(speechSynthesis.speak).toHaveBeenCalledTimes(2));
     expect(speechSynthesis.speak.mock.calls.map(([utterance]) => utterance.text).join(" ")).toBe(
       requestText,

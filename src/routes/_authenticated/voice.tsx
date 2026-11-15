@@ -108,6 +108,7 @@ function VoicePage() {
     setVoiceOutputEnabled,
     stopListening,
     setCommandHandler,
+    interrupt,
   } = useWakeWord();
   const [subtitlesEnabled, setSubtitlesEnabled] = usePersistedState("voice-subtitles", true);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -483,9 +484,11 @@ function VoicePage() {
             )}
             <button
               type="button"
-              onClick={() =>
-                state === "command_listening" ? stopListening() : void startTapToTalk()
-              }
+              onClick={() => {
+                if (state === "command_listening") void stopListening();
+                else if (state === "speaking") void interrupt();
+                else void startTapToTalk();
+              }}
               disabled={
                 !supported ||
                 state === "processing" ||

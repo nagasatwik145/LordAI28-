@@ -56,6 +56,7 @@ import {
   Play,
   Check,
   Volume2,
+  Square,
 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import {
@@ -69,11 +70,7 @@ import { toast } from "sonner";
 import { Switch } from "@/components/ui/switch";
 import { useWakeWord } from "@/components/lord/WakeWordProvider";
 import { getVoiceMicrophonePermission } from "@/lib/voice/microphone";
-import {
-  FISH_VOICES,
-  LORD_DEFAULT_VOICE_ID,
-  type FishVoiceCategory,
-} from "@/lib/voice/fish-voice-catalog";
+import { FISH_VOICES, LORD_DEFAULT_VOICE_ID } from "@/lib/voice/fish-voice-catalog";
 
 export const Route = createFileRoute("/_authenticated/settings")({
   head: () => ({ meta: [{ title: "LORD — Settings" }] }),
@@ -266,7 +263,7 @@ function SettingsPage() {
           id: string;
           name: string;
           description: string;
-          category: FishVoiceCategory;
+          category: string;
           is_default?: boolean;
         }>;
         canManage: boolean;
@@ -278,16 +275,12 @@ function SettingsPage() {
   const [voiceRate, setVoiceRate] = useState(1);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [voiceId, setVoiceId] = useState<string>(LORD_DEFAULT_VOICE_ID);
-  const [previewingVoiceId, setPreviewingVoiceId] = useState<string | null>(null);
-  const [showAddVoice, setShowAddVoice] = useState(false);
-  const [newVoice, setNewVoice] = useState({
-    id: "",
-    name: "",
-    description: "",
-    category: "other" as FishVoiceCategory,
-  });
+  const [loadingPreviewVoiceId, setLoadingPreviewVoiceId] = useState<string | null>(null);
+  const [playingPreviewVoiceId, setPlayingPreviewVoiceId] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<{ voiceId: string; message: string } | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewUrlRef = useRef<string | null>(null);
+  const previewRequestIdRef = useRef(0);
   const [notifications, setNotifications] = useState(true);
   const [theme, setTheme] = useState("dark");
   const [imgDefaults, setImgDefaults] = useState(getImageGenDefaults());
@@ -323,10 +316,15 @@ function SettingsPage() {
       notifications_enabled: boolean;
       theme: string;
     };
+    const allowedVoiceIds = new Set<string>(FISH_VOICES.map((voice) => voice.id));
     setDefaultMode(settings.default_mode ?? "balanced");
     setVoiceRate(Number(settings.voice_rate ?? 1));
     setAutoSpeak(settings.auto_speak ?? true);
-    setVoiceId(settings.voice_id ?? LORD_DEFAULT_VOICE_ID);
+    setVoiceId(
+      settings.voice_id && allowedVoiceIds.has(settings.voice_id)
+        ? settings.voice_id
+        : LORD_DEFAULT_VOICE_ID,
+    );
     setNotifications(settings.notifications_enabled ?? true);
     const savedTheme = settings.theme ?? "dark";
     setTheme(savedTheme);
@@ -341,15 +339,25 @@ function SettingsPage() {
     }
   }, [data]);
 
-  useEffect(
-    () => () => {
-      previewAudioRef.current?.pause();
+  const cleanupPreview = useCallback(() => {
+    previewRequestIdRef.current += 1;
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.currentTime = 0;
+      previewAudioRef.current.onended = null;
+      previewAudioRef.current.onerror = null;
+      previewAudioRef.current.src = "";
       previewAudioRef.current = null;
-      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    }
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
       previewUrlRef.current = null;
-    },
-    [],
-  );
+    }
+    setLoadingPreviewVoiceId(null);
+    setPlayingPreviewVoiceId(null);
+  }, []);
+
+  useEffect(() => () => cleanupPreview(), [cleanupPreview]);
 
   const { data: memories = [], isLoading: memoriesLoading } = useMemories(user?.id);
   const { data: memorySettings } = useMemorySettings(user?.id);
@@ -396,85 +404,95 @@ function SettingsPage() {
     onError: () => toast.error("Could not save your voice preference"),
   });
 
-  const addVoiceMutation = useMutation({
-    mutationFn: async () => {
-      const response = await authenticatedFetch("/api/voice/catalog/manage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(newVoice),
-      });
-      if (!response.ok) {
-        const result = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(result?.error || "Could not add voice.");
-      }
-    },
-    onSuccess: () => {
-      setNewVoice({ id: "", name: "", description: "", category: "other" });
-      setShowAddVoice(false);
-      void qc.invalidateQueries({ queryKey: ["fish-voice-catalog"] });
-      toast.success("Voice added to the catalog");
-    },
-    onError: (error) => toast.error(error.message),
-  });
+  const voiceOptions = useMemo(() => {
+    const fromCatalog = voiceCatalog?.voices?.length ? voiceCatalog.voices : [...FISH_VOICES];
+    const allowed = new Set<string>(FISH_VOICES.map((voice) => voice.id));
+    const filtered = fromCatalog.filter((voice) => allowed.has(voice.id));
+    const byId = new Map<string, (typeof filtered)[number]>(
+      filtered.map((voice) => [voice.id, voice]),
+    );
+    return FISH_VOICES.map((voice) => byId.get(voice.id) ?? { ...voice });
+  }, [voiceCatalog?.voices]);
 
-  const removeVoiceMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const response = await authenticatedFetch("/api/voice/catalog/manage", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id }),
-      });
-      if (!response.ok) {
-        const result = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(result?.error || "Could not remove voice.");
-      }
-    },
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["fish-voice-catalog"] });
-      void qc.invalidateQueries({ queryKey: ["user_settings"] });
-      toast.success("Voice removed from the catalog");
-    },
-    onError: (error) => toast.error(error.message),
-  });
+  const stopPreview = useCallback(() => {
+    cleanupPreview();
+  }, [cleanupPreview]);
 
-  const previewVoice = async (id: string) => {
-    previewAudioRef.current?.pause();
-    previewAudioRef.current = null;
-    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-    previewUrlRef.current = null;
-    setPreviewingVoiceId(id);
+  const previewVoice = async (id: string, retry = false) => {
+    if (!retry && (loadingPreviewVoiceId === id || playingPreviewVoiceId === id)) {
+      stopPreview();
+      return;
+    }
+
+    cleanupPreview();
+    const requestId = ++previewRequestIdRef.current;
+    setPreviewError(null);
+    setLoadingPreviewVoiceId(id);
+
     try {
       const response = await authenticatedFetch("/api/voice/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: "Hello, I’m LORD. This is a preview of your selected voice.",
+          text: "Hello, I am LORD. How can I help you today?",
           speed: voiceRate,
           voiceId: id,
         }),
       });
-      if (!response.ok) throw new Error("Voice preview is unavailable");
-      const url = URL.createObjectURL(await response.blob());
+
+      if (requestId !== previewRequestIdRef.current) return;
+
+      if (!response.ok) {
+        let message = "Voice preview is unavailable right now.";
+        try {
+          const data = await response.json();
+          if (data && typeof data.message === "string" && data.message) {
+            message = data.message;
+          }
+        } catch {
+          // Keep fallback message when response body is not JSON.
+        }
+        throw new Error(message);
+      }
+
+      const contentType = response.headers.get("content-type") || "audio/mpeg";
+      const blob = await response.blob();
+      if (requestId !== previewRequestIdRef.current) return;
+      if (!blob.size) {
+        throw new Error("Voice preview returned empty audio.");
+      }
+
+      const url = URL.createObjectURL(blob.type ? blob : new Blob([blob], { type: contentType }));
       previewUrlRef.current = url;
       const audio = new Audio(url);
+      audio.preload = "auto";
       previewAudioRef.current = audio;
+
       audio.onended = () => {
-        URL.revokeObjectURL(url);
-        previewUrlRef.current = null;
-        previewAudioRef.current = null;
-        setPreviewingVoiceId(null);
+        if (requestId !== previewRequestIdRef.current) return;
+        cleanupPreview();
       };
       audio.onerror = () => {
-        URL.revokeObjectURL(url);
-        previewUrlRef.current = null;
-        previewAudioRef.current = null;
-        setPreviewingVoiceId(null);
-        toast.error("Voice preview could not be played");
+        if (requestId !== previewRequestIdRef.current) return;
+        cleanupPreview();
+        const message = "Voice preview could not be played in this browser.";
+        setPreviewError({ voiceId: id, message });
+        toast.error(message);
       };
+
       await audio.play();
-    } catch {
-      setPreviewingVoiceId(null);
-      toast.error("Voice preview is unavailable right now");
+      if (requestId !== previewRequestIdRef.current) return;
+      setLoadingPreviewVoiceId(null);
+      setPlayingPreviewVoiceId(id);
+    } catch (error) {
+      if (requestId !== previewRequestIdRef.current) return;
+      cleanupPreview();
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : "Voice preview is unavailable right now.";
+      setPreviewError({ voiceId: id, message });
+      toast.error(message);
     }
   };
 
@@ -618,45 +636,54 @@ function SettingsPage() {
                     </p>
                   </div>
                 </div>
-                <div className="relative mt-4 grid gap-3 sm:grid-cols-2">
-                  {(voiceCatalog?.voices ?? FISH_VOICES).map((voice) => {
+                <div className="relative mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  {voiceOptions.map((voice) => {
                     const selected = voice.id === voiceId;
+                    const isLoading = loadingPreviewVoiceId === voice.id;
+                    const isPlaying = playingPreviewVoiceId === voice.id;
+                    const error = previewError?.voiceId === voice.id ? previewError.message : null;
                     return (
                       <article
                         key={voice.id}
                         className={cn(
-                          "rounded-xl border p-4 transition-colors",
+                          "flex h-full flex-col rounded-xl border p-4 transition-colors",
                           selected
-                            ? "border-primary/60 bg-primary/[0.07]"
+                            ? "border-primary/60 bg-primary/[0.07] shadow-[0_0_18px_rgba(34,211,238,0.12)]"
                             : "border-border/60 bg-background/30",
                         )}
                       >
-                        <div className="flex items-start justify-between gap-3">
-                          <div>
+                        <div className="flex flex-1 items-start justify-between gap-3">
+                          <div className="min-w-0">
                             <h3 className="font-medium text-foreground">{voice.name}</h3>
-                            <span className="mt-1 inline-flex rounded-full border border-primary/20 px-2 py-0.5 text-[10px] uppercase tracking-wider text-primary">
-                              {voice.category}
+                            <span className="mt-1 inline-flex rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
+                              ASSISTANT
                             </span>
-                            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
                               {voice.description}
                             </p>
                           </div>
                           {selected && (
-                            <Check
-                              className="mt-0.5 h-4 w-4 shrink-0 text-primary"
-                              aria-label="Selected voice"
-                            />
+                            <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-primary/50 bg-primary/20 text-primary">
+                              <Check className="h-3.5 w-3.5" aria-label="Selected voice" />
+                            </span>
                           )}
                         </div>
                         <div className="mt-4 flex flex-wrap gap-2">
                           <button
                             type="button"
                             onClick={() => void previewVoice(voice.id)}
-                            disabled={previewingVoiceId === voice.id}
+                            disabled={isLoading}
                             className="inline-flex min-h-10 items-center gap-2 rounded-full border border-border/70 px-3.5 text-sm text-foreground transition hover:border-primary/50 hover:bg-primary/5 disabled:opacity-50"
+                            aria-label={`${isPlaying ? "Stop" : "Preview"} ${voice.name} voice`}
                           >
-                            <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                            {previewingVoiceId === voice.id ? "Playing preview…" : "Preview"}
+                            {isLoading ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            ) : isPlaying ? (
+                              <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                            ) : (
+                              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                            {isLoading ? "Loading…" : isPlaying ? "Stop" : "Preview"}
                           </button>
                           <button
                             type="button"
@@ -665,109 +692,27 @@ function SettingsPage() {
                             aria-pressed={selected}
                             className="inline-flex min-h-10 items-center rounded-full bg-primary px-3.5 text-sm font-medium text-primary-foreground transition hover:bg-primary/90 disabled:cursor-default disabled:opacity-60"
                           >
-                            {selected ? "Selected" : "Use this voice"}
+                            {selected ? "Selected" : "Use This Voice"}
                           </button>
-                          {voiceCatalog?.canManage && !voice.is_default && (
+                          {error && (
                             <button
                               type="button"
-                              onClick={() => removeVoiceMutation.mutate(voice.id)}
-                              disabled={removeVoiceMutation.isPending}
-                              className="inline-flex min-h-10 items-center rounded-full border border-destructive/40 px-3.5 text-sm text-destructive transition hover:bg-destructive/10 disabled:opacity-50"
+                              onClick={() => void previewVoice(voice.id, true)}
+                              className="inline-flex min-h-10 items-center rounded-full border border-destructive/40 px-3.5 text-sm text-destructive transition hover:bg-destructive/10"
                             >
-                              Remove
+                              Retry
                             </button>
                           )}
                         </div>
+                        {error && (
+                          <p className="mt-2 text-xs text-destructive" role="alert">
+                            {error}
+                          </p>
+                        )}
                       </article>
                     );
                   })}
                 </div>
-                {voiceCatalog?.canManage && (
-                  <div className="relative mt-5 border-t border-border/50 pt-4">
-                    <button
-                      type="button"
-                      onClick={() => setShowAddVoice((shown) => !shown)}
-                      className="inline-flex min-h-10 items-center rounded-full border border-primary/50 px-4 text-sm font-medium text-primary transition hover:bg-primary/10"
-                    >
-                      {showAddVoice ? "Close" : "Add New Voice"}
-                    </button>
-                    {showAddVoice && (
-                      <form
-                        className="mt-4 grid gap-3 rounded-xl border border-border/60 bg-background/30 p-4 sm:grid-cols-2"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          addVoiceMutation.mutate();
-                        }}
-                      >
-                        <label className="grid gap-1.5 text-sm text-foreground">
-                          Voice Name
-                          <input
-                            required
-                            maxLength={80}
-                            value={newVoice.name}
-                            onChange={(event) =>
-                              setNewVoice({ ...newVoice, name: event.target.value })
-                            }
-                            className="min-h-10 rounded-lg border border-border bg-background px-3"
-                          />
-                        </label>
-                        <label className="grid gap-1.5 text-sm text-foreground">
-                          Fish Audio Voice ID
-                          <input
-                            required
-                            pattern="[a-fA-F0-9]{32}"
-                            title="Enter the 32-character Fish Audio voice ID."
-                            value={newVoice.id}
-                            onChange={(event) =>
-                              setNewVoice({ ...newVoice, id: event.target.value.trim() })
-                            }
-                            className="min-h-10 rounded-lg border border-border bg-background px-3 font-mono"
-                          />
-                        </label>
-                        <label className="grid gap-1.5 text-sm text-foreground">
-                          Category
-                          <select
-                            value={newVoice.category}
-                            onChange={(event) =>
-                              setNewVoice({
-                                ...newVoice,
-                                category: event.target.value as FishVoiceCategory,
-                              })
-                            }
-                            className="min-h-10 rounded-lg border border-border bg-background px-3"
-                          >
-                            <option value="assistant">Assistant</option>
-                            <option value="feminine">Feminine</option>
-                            <option value="masculine">Masculine</option>
-                            <option value="character">Character</option>
-                            <option value="other">Other</option>
-                          </select>
-                        </label>
-                        <label className="grid gap-1.5 text-sm text-foreground sm:col-span-2">
-                          Description
-                          <textarea
-                            maxLength={500}
-                            rows={3}
-                            value={newVoice.description}
-                            onChange={(event) =>
-                              setNewVoice({ ...newVoice, description: event.target.value })
-                            }
-                            className="rounded-lg border border-border bg-background px-3 py-2"
-                          />
-                        </label>
-                        <div className="sm:col-span-2">
-                          <button
-                            type="submit"
-                            disabled={addVoiceMutation.isPending}
-                            className="inline-flex min-h-10 items-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
-                          >
-                            {addVoiceMutation.isPending ? "Adding…" : "Add Voice"}
-                          </button>
-                        </div>
-                      </form>
-                    )}
-                  </div>
-                )}
                 {voiceMutation.isPending && (
                   <p className="relative mt-3 text-xs text-muted-foreground" role="status">
                     Saving voice preference…

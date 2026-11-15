@@ -11,9 +11,9 @@ export interface FishVoice {
 
 export const FISH_VOICES = [
   {
-    id: "da33a7e30cb847c0a4be8278dc107e7e",
-    name: "Lord Default Voice",
-    description: "The default LORD voice for new users and sessions.",
+    id: "9588f14d88ab4ad2b0e43d3edd6f4e0c",
+    name: "Lord",
+    description: "The original LORD voice and default voice for all users and sessions.",
     category: "assistant",
     is_default: true,
   },
@@ -28,6 +28,13 @@ export const FISH_VOICES = [
     id: "b5b2d75e20714cea8a93411b36bda311",
     name: "Potato",
     description: "An optional assistant voice for variety.",
+    category: "assistant",
+    is_default: false,
+  },
+  {
+    id: "ef9c79b62ef34530bf452c0e50e3c260",
+    name: "Victor",
+    description: "A clear, confident assistant voice option.",
     category: "assistant",
     is_default: false,
   },

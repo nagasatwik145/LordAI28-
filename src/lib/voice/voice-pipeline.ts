@@ -1,7 +1,6 @@
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { getApiBaseUrl } from "@/lib/api-config";
 import { supabase } from "@/integrations/supabase/client";
-import { streamTextLines } from "@/lib/stream-text-lines";
 import type { LordMode } from "@/lib/modes";
 import { normalizeSpeechText } from "./speech-text";
 import {
@@ -128,6 +127,20 @@ function logVoiceEvent(event: string, details: Record<string, unknown> = {}) {
   console.info(JSON.stringify({ event: `voice_${event}`, ...details }));
 }
 
+const voiceClock = {
+  start: Date.now(),
+  marks: new Map<string, number>(),
+};
+
+function voiceMark(name: string) {
+  voiceClock.marks.set(name, Date.now());
+}
+
+function voiceElapsed(name: string): number {
+  const mark = voiceClock.marks.get(name);
+  return mark ? Date.now() - mark : -1;
+}
+
 export class VoicePipeline {
   private recognition: SpeechRecognitionLike | null = null;
   private continuousSession = false;
@@ -154,6 +167,15 @@ export class VoicePipeline {
   private cancelled = false;
   private requestGeneration = 0;
   private speechGeneration = 0;
+  // Streaming TTS state: completed AI sentences are queued and played in order so
+  // playback can start while the model is still generating the rest of the reply.
+  private partialSentence = "";
+  private ttsQueue: string[] = [];
+  private isPlayingTts = false;
+  private ttsDrainResolver: (() => void) | null = null;
+  private ttsPlaybackStartedResolver: (() => void) | null = null;
+  private ttsPlaybackStartedFlag = false;
+  private segmentAbortController: AbortController | null = null;
   private pendingAssistantSave: {
     message: VoiceMessage;
     conversationId: string;
@@ -296,6 +318,10 @@ export class VoicePipeline {
       this.interimTranscript = transcript;
       if (transcript) {
         this.restartAttempts = 0;
+        if (!voiceClock.marks.has("speech_start")) {
+          voiceMark("speech_start");
+          logVoiceEvent("speech_start", { chars: transcript.length });
+        }
         this.onTranscript(transcript);
       }
       const finalTranscript = Array.from(event.results)
@@ -460,14 +486,21 @@ export class VoicePipeline {
     }
   }
 
-  private async ensureConversation(firstText: string): Promise<{ id: string; userId: string }> {
-    const { data, error: authError } = await supabase.auth.getUser();
-    if (authError || !data.user) throw new Error("Sign in to save and send voice conversations.");
-    if (this.conversationId) return { id: this.conversationId, userId: data.user.id };
+  private async ensureConversation(
+    firstText: string,
+    userIdOverride?: string,
+  ): Promise<{ id: string; userId: string }> {
+    let userId = userIdOverride;
+    if (!userId) {
+      const { data, error: authError } = await supabase.auth.getUser();
+      if (authError || !data.user) throw new Error("Sign in to save and send voice conversations.");
+      userId = data.user.id;
+    }
+    if (this.conversationId) return { id: this.conversationId, userId };
 
     const title = firstText.slice(0, 60) || "Voice conversation";
     const primaryInsert = {
-      user_id: data.user.id,
+      user_id: userId,
       title,
       metadata: { source: "voice" },
     };
@@ -480,17 +513,17 @@ export class VoicePipeline {
     if (error) {
       const fallback = await supabase
         .from("conversations")
-        .insert({ user_id: data.user.id, title })
+        .insert({ user_id: userId, title })
         .select("id")
         .single();
       if (fallback.error) throw fallback.error;
       this.conversationId = fallback.data.id;
       this.onConversationChange(fallback.data.id);
-      return { id: fallback.data.id, userId: data.user.id };
+      return { id: fallback.data.id, userId };
     }
     this.conversationId = conversation.id;
     this.onConversationChange(conversation.id);
-    return { id: conversation.id, userId: data.user.id };
+    return { id: conversation.id, userId };
   }
 
   async loadConversation(conversationId: string) {
@@ -553,6 +586,11 @@ export class VoicePipeline {
     this.stopListening();
     this.processing = true;
     this.onStatusChange("processing");
+    voiceClock.marks.clear();
+    voiceClock.start = Date.now();
+    this.ttsPlaybackStartedResolver = null;
+    this.ttsPlaybackStartedFlag = false;
+    voiceMark("speech_end");
     logVoiceEvent("request_started", { retry, messageCount: this.messages.length });
 
     let userMessage = retry ? this.failedUserMessage : null;
@@ -573,11 +611,24 @@ export class VoicePipeline {
         if (authError) throw new Error("Could not verify your sign-in. Please retry.");
         authenticatedUser = authData.user;
       }
-      const conversation = authenticatedUser ? await this.ensureConversation(text) : null;
-      const conversationId = conversation?.id ?? null;
-      const userId = conversation?.userId ?? null;
+      voiceMark("stt_complete");
+
+      // Resolve the conversation before the AI request so a database write failure
+      // surfaces before LORD starts generating (this is a no-op once a conversation
+      // already exists for the session). The user-message insert is intentionally
+      // backgrounded below so it never blocks the first AI token.
+      let conversationId: string | null = null;
+      let userId: string | null = null;
+      if (authenticatedUser) {
+        const conversation = await this.ensureConversation(text, authenticatedUser.id);
+        conversationId = conversation.id;
+        userId = conversation.userId;
+      }
       if (generation !== this.requestGeneration) return;
-      if (authenticatedUser && conversationId && userId && !this.failedUserSaved) {
+
+      // Persist the user message in the background; it does not block the AI request.
+      const persistencePromise = (async () => {
+        if (!authenticatedUser || !conversationId || !userId || this.failedUserSaved) return;
         const { error } = await supabase.from("messages").insert({
           id: userMessage.id,
           conversation_id: conversationId,
@@ -587,17 +638,22 @@ export class VoicePipeline {
           model: this.mode,
         });
         if (generation !== this.requestGeneration) return;
-        if (error)
-          throw Object.assign(new Error(describeFailure(error, "user_message")), {
-            cause: error,
-            voiceStage: "user_message",
-          });
+        if (error) {
+          console.error(
+            JSON.stringify({
+              event: "voice_user_message_insert_failed",
+              requestId: generation,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
+          return;
+        }
         this.failedUserSaved = true;
         await supabase
           .from("conversations")
           .update({ last_message_at: new Date().toISOString() })
           .eq("id", conversationId);
-      }
+      })();
 
       const body = {
         messages: this.messages.map((message) => ({
@@ -611,6 +667,7 @@ export class VoicePipeline {
       const abortController = new AbortController();
       this.abortController = abortController;
       failureStage = "chat_request";
+      voiceMark("api_request");
       logVoiceEvent("api_request_started", {
         endpoint: "/api/chat",
         messageCount: body.messages.length,
@@ -641,11 +698,16 @@ export class VoicePipeline {
       }
 
       failureStage = "response";
-      const answer = await streamTextLines(response, (partial) => this.onResponse(partial));
+      const answer = await this.streamAiResponse(response, abortController);
       if (generation !== this.requestGeneration) return;
       this.abortController = null;
       if (!answer.trim()) throw new Error("LORD returned an empty response. Retry your command.");
-      logVoiceEvent("response_completed", { characters: answer.length });
+      logVoiceEvent("response_completed", {
+        characters: answer.length,
+        firstTokenMs: voiceElapsed("first_ai_token"),
+        ttsFirstAudioMs: voiceElapsed("tts_first_audio"),
+      });
+
       const assistantMessage: VoiceMessage = {
         id: crypto.randomUUID(),
         role: "assistant",
@@ -654,6 +716,9 @@ export class VoicePipeline {
       this.messages.push(assistantMessage);
       this.onMessagesChange([...this.messages]);
 
+      // Conversation + user message are already persisted in the background.
+      await persistencePromise;
+      if (generation !== this.requestGeneration) return;
       if (conversationId && userId) {
         const { error: saveError } = await supabase.from("messages").insert({
           id: assistantMessage.id,
@@ -686,10 +751,21 @@ export class VoicePipeline {
         this.onStatusChange("paused");
         return;
       }
-      const startedPlayback = this.autoSpeak ? await this.speak(answer) : false;
+      if (this.autoSpeak) {
+        // Streaming playback was already started during streamAiResponse. Wait for
+        // the first segment to begin playing so the turn isn't reported complete
+        // before audio starts; the queue drain resumes listening afterward.
+        await this.ttsPlaybackStarted();
+        if (this.autoSpeak && !this.speaking) {
+          // TTS could not produce audio (provider unavailable). Fall back to browser
+          // speech synthesis so LORD's reply is still spoken.
+          this.ttsQueue = [];
+          this.isPlayingTts = false;
+          await this.speak(answer);
+        }
+      }
       if (generation !== this.requestGeneration) return;
-      if (startedPlayback) this.onStatusChange("speaking");
-      else this.resumeAfterTurn();
+      this.resumeAfterTurn();
     } catch (error) {
       if (generation !== this.requestGeneration) return;
       this.processing = false;
@@ -714,6 +790,271 @@ export class VoicePipeline {
       this.onStatusChange("error");
       this.resumeAfterTurn();
     }
+  }
+
+  // ---- Incremental streaming text-to-speech --------------------------------
+  // Completed AI sentences are enqueued as they are produced and played back in
+  // order, so LORD can begin speaking while the model is still generating the
+  // remainder of the reply.
+
+  private extractSentences(buffer: string): { sentences: string[]; remainder: string } {
+    const sentences: string[] = [];
+    let start = 0;
+    let i = 0;
+    const n = buffer.length;
+    while (i < n) {
+      const ch = buffer[i];
+      if (ch === "." || ch === "!" || ch === "?") {
+        // Avoid splitting on decimal numbers such as "3.14".
+        const isDecimal =
+          ch === "." && i > 0 && i + 1 < n && /\d/.test(buffer[i - 1]) && /\d/.test(buffer[i + 1]);
+        if (!isDecimal) {
+          const end = i + 1;
+          const sentence = buffer.slice(start, end).trim();
+          if (sentence) sentences.push(sentence);
+          let j = end;
+          while (j < n && /\s/.test(buffer[j])) j++;
+          start = j;
+          i = j;
+          continue;
+        }
+      }
+      i++;
+    }
+    return { sentences, remainder: buffer.slice(start) };
+  }
+
+  private async streamAiResponse(
+    response: Response,
+    abortController: AbortController,
+  ): Promise<string> {
+    if (!response.body) throw new Error("No response body");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let answer = "";
+    let firstToken = true;
+
+    const handleDelta = (delta: string) => {
+      if (firstToken) {
+        firstToken = false;
+        voiceMark("first_ai_token");
+        logVoiceEvent("first_ai_token", { deltaChars: delta.length });
+      }
+      answer += delta;
+      this.onResponse(answer);
+      if (this.autoSpeak) {
+        const { sentences, remainder } = this.extractSentences(this.partialSentence + delta);
+        this.partialSentence = remainder;
+        for (const sentence of sentences) {
+          this.enqueueTtsSegment(sentence);
+        }
+        if (this.partialSentence.length > 200) {
+          const splitAt = this.partialSentence.lastIndexOf(" ", 200);
+          const boundary = splitAt > 120 ? splitAt : 200;
+          const forced = this.partialSentence.slice(0, boundary).trim();
+          this.partialSentence = this.partialSentence.slice(boundary).trim();
+          if (forced) this.enqueueTtsSegment(forced);
+        }
+      }
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        let event: { type?: unknown; delta?: unknown; errorText?: unknown };
+        try {
+          event = JSON.parse(payload) as { type?: unknown; delta?: unknown; errorText?: unknown };
+        } catch {
+          continue;
+        }
+        if (event.type === "text-delta" && typeof event.delta === "string") {
+          handleDelta(event.delta);
+        } else if (event.type === "error") {
+          const errorText = typeof event.errorText === "string" ? event.errorText : "";
+          throw Object.assign(
+            new Error(errorText || "LORD could not complete the response. Please retry."),
+            { voiceStage: "response" },
+          );
+        }
+      }
+    }
+
+    const trailing = buf.trim();
+    if (trailing.startsWith("data:")) {
+      const payload = trailing.slice(5).trim();
+      if (payload && payload !== "[DONE]") {
+        let event: { type?: unknown; delta?: unknown; errorText?: unknown } | null = null;
+        try {
+          event = JSON.parse(payload) as { type?: unknown; delta?: unknown; errorText?: unknown };
+        } catch {
+          // Ignore a malformed final chunk.
+        }
+        if (event?.type === "text-delta" && typeof event.delta === "string") {
+          handleDelta(event.delta);
+        } else if (event?.type === "error") {
+          const errorText = typeof event.errorText === "string" ? event.errorText : "";
+          throw Object.assign(
+            new Error(errorText || "LORD could not complete the response. Please retry."),
+            { voiceStage: "response" },
+          );
+        }
+      }
+    }
+
+    const remainder = this.partialSentence.trim();
+    this.partialSentence = "";
+    if (remainder && this.autoSpeak) this.enqueueTtsSegment(remainder);
+    if (this.autoSpeak && this.ttsQueue.length === 0 && this.ttsPlaybackStartedResolver) {
+      this.resolvePlaybackStarted();
+    }
+    return answer;
+  }
+
+  private enqueueTtsSegment(sentence: string) {
+    const clean = normalizeSpeechText(sentence);
+    if (!clean) return;
+    this.ttsQueue.push(clean);
+    if (!voiceClock.marks.has("tts_request")) voiceMark("tts_request");
+    logVoiceEvent("tts_segment_queued", { chars: clean.length, queued: this.ttsQueue.length });
+    void this.playTtsQueue();
+  }
+
+  private resolvePlaybackStarted() {
+    this.ttsPlaybackStartedFlag = true;
+    if (this.ttsPlaybackStartedResolver) {
+      const resolve = this.ttsPlaybackStartedResolver;
+      this.ttsPlaybackStartedResolver = null;
+      resolve();
+    }
+  }
+
+  private ttsPlaybackStarted(): Promise<void> {
+    if (this.ttsPlaybackStartedFlag) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      this.ttsPlaybackStartedResolver = resolve;
+    });
+  }
+
+  private async playTtsQueue() {
+    if (this.isPlayingTts) return;
+    const segment = this.ttsQueue.shift();
+    if (!segment) {
+      this.isPlayingTts = false;
+      if (this.ttsDrainResolver) {
+        const resolve = this.ttsDrainResolver;
+        this.ttsDrainResolver = null;
+        resolve();
+      }
+      // Once the queue has drained, listening for the next turn can resume.
+      if (!this.processing && !this.speaking) this.resumeAfterTurn();
+      return;
+    }
+    this.isPlayingTts = true;
+    try {
+      await this.playTtsSegment(segment);
+    } finally {
+      this.isPlayingTts = false;
+      void this.playTtsQueue();
+    }
+  }
+
+  private async playTtsSegment(segment: string): Promise<void> {
+    if (typeof window === "undefined") return;
+    const controller = new AbortController();
+    this.segmentAbortController = controller;
+    try {
+      if (!voiceClock.marks.has("tts_request")) voiceMark("tts_request");
+      const response = await authenticatedFetch(`${getApiBaseUrl()}/api/voice/tts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: segment, speed: this.voiceRate, voiceId: this.voiceId }),
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (!response.ok) {
+        this.resolvePlaybackStarted();
+        logVoiceEvent("tts_unavailable", { status: response.status });
+        return;
+      }
+      const audioBlob = await response.blob();
+      if (controller.signal.aborted) return;
+      voiceMark("tts_first_audio");
+      logVoiceEvent("tts_first_audio", { segmentChars: segment.length });
+      const audioUrl = URL.createObjectURL(audioBlob);
+      const audio = new Audio(audioUrl);
+      this.activeAudio = audio;
+      this.activeAudioUrl = audioUrl;
+      audio.preload = "auto";
+      const finished = new Promise<void>((resolve) => {
+        audio.onended = () => {
+          this.clearActiveAudio(audio);
+          resolve();
+        };
+        audio.onerror = () => {
+          this.clearActiveAudio(audio);
+          logVoiceEvent("tts_playback_failed");
+          resolve();
+        };
+      });
+      await audio.play();
+      this.resolvePlaybackStarted();
+      this.speaking = true;
+      this.onStatusChange("speaking");
+      logVoiceEvent("tts_playback_started", { provider: "fish-audio" });
+      await finished;
+      this.speaking = false;
+    } catch {
+      if (controller.signal.aborted) return;
+      this.resolvePlaybackStarted();
+      // A TTS failure stops further segments for this turn so the caller can fall
+      // back to browser speech synthesis if nothing has started playing.
+      this.ttsQueue = [];
+      this.isPlayingTts = false;
+      if (this.ttsDrainResolver) {
+        const resolve = this.ttsDrainResolver;
+        this.ttsDrainResolver = null;
+        resolve();
+      }
+      logVoiceEvent("tts_unavailable");
+    } finally {
+      if (this.segmentAbortController === controller) this.segmentAbortController = null;
+    }
+  }
+
+  private clearActiveAudio(audio: HTMLAudioElement) {
+    if (this.activeAudio === audio) {
+      this.activeAudio = null;
+      if (this.activeAudioUrl) {
+        URL.revokeObjectURL(this.activeAudioUrl);
+        this.activeAudioUrl = null;
+      }
+    }
+  }
+
+  /** Interrupt LORD mid-reply: stop audio, clear the TTS queue, and abort the AI request. */
+  interrupt() {
+    this.stopSpeaking();
+    this.stopListening();
+    this.ttsQueue = [];
+    this.isPlayingTts = false;
+    this.partialSentence = "";
+    if (this.ttsDrainResolver) {
+      const resolve = this.ttsDrainResolver;
+      this.ttsDrainResolver = null;
+      resolve();
+    }
+    this.abortController?.abort();
+    this.abortController = null;
+    if (!this.processing && !this.speaking) this.resumeAfterTurn();
   }
 
   private async speak(text: string): Promise<boolean> {
@@ -848,6 +1189,15 @@ export class VoicePipeline {
     this.speechGeneration += 1;
     this.ttsAbortController?.abort();
     this.ttsAbortController = null;
+    this.segmentAbortController?.abort();
+    this.segmentAbortController = null;
+    this.ttsQueue = [];
+    this.isPlayingTts = false;
+    if (this.ttsDrainResolver) {
+      const resolve = this.ttsDrainResolver;
+      this.ttsDrainResolver = null;
+      resolve();
+    }
     const audio = this.activeAudio;
     this.activeAudio = null;
     if (audio) {
@@ -878,6 +1228,15 @@ export class VoicePipeline {
     this.speechGeneration += 1;
     this.ttsAbortController?.abort();
     this.ttsAbortController = null;
+    this.segmentAbortController?.abort();
+    this.segmentAbortController = null;
+    this.ttsQueue = [];
+    this.isPlayingTts = false;
+    if (this.ttsDrainResolver) {
+      const resolve = this.ttsDrainResolver;
+      this.ttsDrainResolver = null;
+      resolve();
+    }
     this.stopListening();
     this.speechStoppedByUser = true;
     this.speaking = false;

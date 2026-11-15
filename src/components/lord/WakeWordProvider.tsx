@@ -74,6 +74,7 @@ interface WakeWordContextValue {
   stopSpeaking: () => void;
   setVoiceOutputEnabled: (enabled: boolean) => void;
   clearMessages: () => void;
+  interrupt: () => void;
 }
 
 const WakeWordContext = createContext<WakeWordContextValue | undefined>(undefined);
@@ -402,6 +403,7 @@ export function WakeWordProvider({
     setErrorMessage("");
   }, [stop, wirePipeline]);
   const stopSpeaking = useCallback(() => pipelineRef.current?.stopSpeaking(), []);
+  const interrupt = useCallback(() => pipelineRef.current?.interrupt(), []);
   const clearMessages = useCallback(() => {
     startNewConversation();
   }, [startNewConversation]);
@@ -611,6 +613,7 @@ export function WakeWordProvider({
     stopSpeaking,
     setVoiceOutputEnabled,
     clearMessages,
+    interrupt,
   };
 
   return <WakeWordContext.Provider value={value}>{children}</WakeWordContext.Provider>;
