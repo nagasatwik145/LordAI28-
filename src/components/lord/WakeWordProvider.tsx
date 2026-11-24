@@ -10,7 +10,7 @@ import {
 import { App } from "@capacitor/app";
 import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
 import { useLocation } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { getSpeechRecognitionConstructor } from "@/lib/voice/webspeech-wake-engine";
 import { monitoring } from "@/lib/monitoring-service";
@@ -26,6 +26,14 @@ import {
   microphonePermissionError,
   requestVoiceMicrophonePermission,
 } from "@/lib/voice/microphone";
+import { VoiceOrchestrator, createVoiceOrchestrator } from "@/lib/voice/providers/orchestrator";
+import {
+  createFishAudioAdapter,
+  createGeminiLiveAdapter,
+  createOpenAIRealtimeAdapter,
+} from "@/lib/voice/providers";
+import type { VoiceProviderEvent, VoiceSessionOptions } from "@/lib/voice/providers/types";
+import { LORD_SYSTEM_PROMPT } from "@/config/lord-config";
 
 export type VoiceAssistantState =
   | "disabled"
@@ -39,6 +47,8 @@ export type VoiceAssistantState =
   | "ended"
   | "review"
   | "error";
+
+export type VoiceMode = "custom" | "live";
 
 type LegacyWakeStatus =
   "off" | "listening" | "heard" | "thinking" | "speaking" | "error" | "unsupported";
@@ -57,6 +67,8 @@ interface WakeWordContextValue {
   activeConversationId: string | null;
   voiceOutputEnabled: boolean;
   voiceOutputSupported: boolean;
+  voiceMode: VoiceMode;
+  lordLiveAvailable: boolean;
   toggle: () => void;
   enable: () => Promise<void>;
   stop: () => void;
@@ -68,6 +80,7 @@ interface WakeWordContextValue {
   endVoiceConversation: () => void;
   submitText: (text: string) => Promise<void>;
   setCommandHandler: (handler: ((text: string) => boolean) | null) => void;
+  setVoiceMode: (mode: VoiceMode) => void;
   retryLast: () => Promise<void>;
   loadConversation: (conversationId: string) => Promise<void>;
   startNewConversation: () => void;
@@ -146,10 +159,15 @@ export function WakeWordProvider({
   const [messages, setMessages] = useState<VoiceMessage[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [voiceOutputEnabled, setVoiceOutputState] = useState(autoSpeak);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [voiceMode, setVoiceModeState] = useState<VoiceMode>("custom");
   const [supported, setSupported] = useState(false);
   const [voiceOutputSupported, setVoiceOutputSupported] = useState(false);
   const voiceOutputOverrideRef = useRef(false);
   const pipelineRef = useRef<VoicePipeline | null>(null);
+  const orchestratorRef = useRef<VoiceOrchestrator | null>(null);
+  const adapterRef = useRef<ReturnType<typeof createFishAudioAdapter> | null>(null);
+  const userIdRef = useRef<string | null>(null);
   const permissionRequestRef = useRef(0);
   const permissionInFlightRef = useRef(false);
   const continuousSessionRef = useRef(false);
@@ -165,17 +183,53 @@ export function WakeWordProvider({
     setVoiceOutputSupported("speechSynthesis" in window);
   }, []);
 
+  useEffect(() => {
+    void supabase.auth.getUser().then(({ data, error }) => {
+      if (!error && data.user) {
+        setUserId(data.user.id);
+        userIdRef.current = data.user.id;
+      }
+    });
+  }, []);
+
   const updateState = useCallback((next: VoiceAssistantState) => {
     stateRef.current = next;
     setState(next);
   }, []);
+
+  const handleOrchestratorEvent = useCallback(
+    (event: VoiceProviderEvent) => {
+      switch (event.type) {
+        case "error":
+          setErrorMessage(event.error ?? "");
+          updateState("error");
+          if (event.error) {
+            void monitoring.logEvent({
+              type: "error",
+              category: "voice",
+              message: event.error,
+            });
+          }
+          break;
+        case "status":
+          if (event.status === "error") {
+            continuousSessionRef.current = false;
+            enabledRef.current = false;
+          }
+          break;
+        default:
+          break;
+      }
+    },
+    [updateState],
+  );
 
   const stop = useCallback(() => {
     permissionRequestRef.current += 1;
     permissionInFlightRef.current = false;
     enabledRef.current = false;
     continuousSessionRef.current = false;
-    pipelineRef.current?.stop();
+    void orchestratorRef.current?.stopSession();
     updateState("disabled");
   }, [updateState]);
 
@@ -197,6 +251,11 @@ export function WakeWordProvider({
       // The preference remains available for this session if storage is blocked.
     }
     pipelineRef.current?.setVoiceOutput(enabled);
+    orchestratorRef.current?.setVoiceOutput(enabled);
+  }, []);
+
+  const setVoiceMode = useCallback((mode: VoiceMode) => {
+    setVoiceModeState(mode);
   }, []);
 
   const wirePipeline = useCallback(() => {
@@ -233,10 +292,38 @@ export function WakeWordProvider({
       }
     };
     pipelineRef.current = pipeline;
+
+    // Wrap the pipeline in the Fish Audio adapter and expose it through the
+    // Voice Orchestrator. The adapter chains callbacks so both the orchestrator
+    // event stream and this provider's UI state receive notifications.
+    const adapter = createFishAudioAdapter(undefined, pipeline);
+    const orchestrator = createVoiceOrchestrator({
+      adapters: {
+        "fish-audio": adapter,
+        "gemini-live": createGeminiLiveAdapter(),
+        "openai-realtime": createOpenAIRealtimeAdapter(),
+      },
+      onEvent: (event: VoiceProviderEvent) => {
+        handleOrchestratorEvent(event);
+      },
+    });
+    adapterRef.current = adapter;
+    orchestratorRef.current = orchestrator;
+
     return pipeline;
-  }, [location.pathname, mode, queryClient, updateState, voiceOutputEnabled, voiceRate, voiceId]);
+  }, [
+    location.pathname,
+    mode,
+    queryClient,
+    updateState,
+    voiceOutputEnabled,
+    voiceRate,
+    voiceId,
+    handleOrchestratorEvent,
+  ]);
 
   useEffect(() => {
+    orchestratorRef.current?.setVoiceId(voiceId);
     pipelineRef.current?.setVoiceId(voiceId);
   }, [voiceId]);
 
@@ -287,6 +374,31 @@ export function WakeWordProvider({
     wirePipeline().startListening();
   }, [supported, updateState, wirePipeline]);
 
+  const buildSessionOptions = useCallback(
+    (): VoiceSessionOptions => ({
+      userId: userId ?? "",
+      conversationId: activeConversationId ?? undefined,
+      mode,
+      voiceId,
+      voiceRate,
+      autoSpeak: voiceOutputEnabled,
+      pageContext: getVoicePageContext(location.pathname),
+      systemPrompt: LORD_SYSTEM_PROMPT,
+      memoryPrompt: "",
+      history: messages,
+    }),
+    [
+      userId,
+      activeConversationId,
+      mode,
+      voiceId,
+      voiceRate,
+      voiceOutputEnabled,
+      location.pathname,
+      messages,
+    ],
+  );
+
   const startVoiceConversation = useCallback(async () => {
     if (!supported || permissionInFlightRef.current) {
       if (!supported) {
@@ -304,11 +416,11 @@ export function WakeWordProvider({
       // a second getUserMedia stream alongside the recognizer.
       continuousSessionRef.current = true;
       enabledRef.current = true;
-      const started = wirePipeline().startConversation();
-      if (!started) {
-        continuousSessionRef.current = false;
-        enabledRef.current = false;
-      }
+      await wirePipeline();
+      await orchestratorRef.current?.startSession(
+        buildSessionOptions(),
+        voiceMode === "live" ? "gemini-live" : "fish-audio",
+      );
     } catch (error) {
       continuousSessionRef.current = false;
       enabledRef.current = false;
@@ -317,12 +429,12 @@ export function WakeWordProvider({
     } finally {
       if (requestId === permissionRequestRef.current) permissionInFlightRef.current = false;
     }
-  }, [supported, updateState, wirePipeline]);
+  }, [supported, updateState, wirePipeline, buildSessionOptions, voiceMode]);
 
   const pauseVoiceConversation = useCallback(() => {
     continuousSessionRef.current = false;
     enabledRef.current = false;
-    pipelineRef.current?.pauseConversation();
+    adapterRef.current?.getPipeline()?.pauseConversation();
     updateState("paused");
   }, [updateState]);
 
@@ -331,7 +443,7 @@ export function WakeWordProvider({
     permissionInFlightRef.current = false;
     enabledRef.current = false;
     continuousSessionRef.current = false;
-    pipelineRef.current?.stop();
+    void orchestratorRef.current?.stopSession();
     setErrorMessage("");
     updateState("ended");
   }, [updateState]);
@@ -360,21 +472,30 @@ export function WakeWordProvider({
 
   const submitText = useCallback(
     async (text: string) => {
-      await wirePipeline().submitText(text);
+      await wirePipeline();
+      const orch = orchestratorRef.current;
+      if (!orch) return;
+      if (!orch.isSessionActive()) {
+        await orch.startSession(
+          buildSessionOptions(),
+          voiceMode === "live" ? "gemini-live" : "fish-audio",
+        );
+      }
+      await orch.sendText(text);
     },
-    [wirePipeline],
+    [wirePipeline, buildSessionOptions, voiceMode],
   );
   const stopListening = useCallback(() => {
     if (stateRef.current !== "command_listening") return;
     if (continuousSessionRef.current) {
-      pipelineRef.current?.pauseConversation();
+      adapterRef.current?.getPipeline()?.pauseConversation();
       continuousSessionRef.current = false;
       enabledRef.current = false;
       updateState("paused");
       return;
     }
     enabledRef.current = false;
-    pipelineRef.current?.stopListening();
+    adapterRef.current?.getPipeline()?.stopListening();
     updateState("disabled");
   }, [updateState]);
   const setCommandHandler = useCallback((handler: ((text: string) => boolean) | null) => {
@@ -402,8 +523,8 @@ export function WakeWordProvider({
     setWakePhrase("");
     setErrorMessage("");
   }, [stop, wirePipeline]);
-  const stopSpeaking = useCallback(() => pipelineRef.current?.stopSpeaking(), []);
-  const interrupt = useCallback(() => pipelineRef.current?.interrupt(), []);
+  const stopSpeaking = useCallback(() => adapterRef.current?.getPipeline()?.stopSpeaking(), []);
+  const interrupt = useCallback(() => void orchestratorRef.current?.interrupt(), []);
   const clearMessages = useCallback(() => {
     startNewConversation();
   }, [startNewConversation]);
@@ -413,6 +534,7 @@ export function WakeWordProvider({
   }, [enable, stop]);
 
   useEffect(() => {
+    adapterRef.current?.getPipeline()?.setPageContext(getVoicePageContext(location.pathname));
     pipelineRef.current?.setPageContext(getVoicePageContext(location.pathname));
   }, [location.pathname]);
 
@@ -428,16 +550,16 @@ export function WakeWordProvider({
           }
           break;
         case "repeat":
-          if (!pipelineRef.current?.repeatLastResponse()) {
+          if (!adapterRef.current?.getPipeline()?.repeatLastResponse()) {
             setErrorMessage("There is no LORD reply to repeat yet.");
           }
           break;
         case "slower":
-          pipelineRef.current?.speakSlower();
+          adapterRef.current?.getPipeline()?.speakSlower();
           setErrorMessage("I’ll speak more slowly from now on.");
           break;
         case "stop-speaking":
-          pipelineRef.current?.stopSpeaking();
+          adapterRef.current?.getPipeline()?.stopSpeaking();
           break;
         case "end":
           endVoiceConversation();
@@ -451,7 +573,10 @@ export function WakeWordProvider({
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT") return;
       continuousSessionRef.current = false;
       enabledRef.current = false;
+      void orchestratorRef.current?.stopSession();
       pipelineRef.current?.startNewConversation();
+      userIdRef.current = null;
+      setUserId(null);
       setMessages([]);
       setActiveConversationId(null);
       setErrorMessage("");
@@ -475,6 +600,7 @@ export function WakeWordProvider({
   }, [autoSpeak, voiceOutputSupported]);
 
   useEffect(() => {
+    orchestratorRef.current?.setVoiceOutput(voiceOutputEnabled);
     pipelineRef.current?.setVoiceOutput(voiceOutputEnabled);
   }, [voiceOutputEnabled]);
 
@@ -576,12 +702,18 @@ export function WakeWordProvider({
   useEffect(
     () => () => {
       enabledRef.current = false;
-      pipelineRef.current?.stop();
+      void orchestratorRef.current?.stopSession();
     },
     [],
   );
 
   const legacyStatus = asLegacyStatus(state, supported);
+  const lordLiveAvailable = Boolean(
+    orchestratorRef.current &&
+    (orchestratorRef.current.isProviderAvailable("gemini-live") ||
+      orchestratorRef.current.isProviderAvailable("openai-realtime")),
+  );
+
   const value: WakeWordContextValue = {
     enabled: enabledRef.current || state === "requesting_permission",
     supported,
@@ -596,6 +728,8 @@ export function WakeWordProvider({
     activeConversationId,
     voiceOutputEnabled,
     voiceOutputSupported,
+    voiceMode,
+    lordLiveAvailable,
     toggle,
     enable,
     stop,
@@ -607,6 +741,7 @@ export function WakeWordProvider({
     endVoiceConversation,
     submitText,
     setCommandHandler,
+    setVoiceMode,
     retryLast,
     loadConversation,
     startNewConversation,

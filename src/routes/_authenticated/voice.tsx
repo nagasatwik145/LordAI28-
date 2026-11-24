@@ -109,6 +109,9 @@ function VoicePage() {
     stopListening,
     setCommandHandler,
     interrupt,
+    voiceMode,
+    setVoiceMode,
+    lordLiveAvailable,
   } = useWakeWord();
   const [subtitlesEnabled, setSubtitlesEnabled] = usePersistedState("voice-subtitles", true);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -424,6 +427,11 @@ function VoicePage() {
           >
             {status}
           </p>
+          <p className="mt-1 font-mono text-[9px] uppercase tracking-[0.18em] text-muted-foreground">
+            {voiceMode === "live"
+              ? "LORD LIVE (native speech-to-speech)"
+              : "LORD CUSTOM VOICE (Fish Audio)"}
+          </p>
           {state === "disabled" && (
             <p className="mt-2 max-w-md text-xs leading-relaxed text-muted-foreground">
               Voice uses your browser speech service for one utterance at a time, pauses recognition
@@ -548,6 +556,30 @@ function VoicePage() {
                 <VolumeX className="h-4 w-4" />
               )}
               Spoken replies {voiceOutputEnabled ? "on" : "off"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setVoiceMode(voiceMode === "custom" ? "live" : "custom")}
+              disabled={voiceMode === "live" && !lordLiveAvailable}
+              aria-pressed={voiceMode === "live"}
+              title={
+                voiceMode === "live" && !lordLiveAvailable
+                  ? "LORD LIVE is not available. Enable Gemini Live or OpenAI Realtime in settings."
+                  : `Switch to ${voiceMode === "live" ? "LORD CUSTOM VOICE" : "LORD LIVE"}`
+              }
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45"
+            >
+              {voiceMode === "live" ? (
+                <>
+                  <span className="text-[10px]">LIVE</span>
+                  LORD Live
+                </>
+              ) : (
+                <>
+                  <span className="text-[10px]">CUSTOM</span>
+                  LORD Custom Voice
+                </>
+              )}
             </button>
             {messages.length > 0 && (
               <button

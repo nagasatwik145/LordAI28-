@@ -141,6 +141,66 @@ function voiceElapsed(name: string): number {
   return mark ? Date.now() - mark : -1;
 }
 
+export interface VoicePerformanceMetrics {
+  speechStartAt?: number;
+  speechEndAt?: number;
+  sttCompleteAt?: number;
+  apiRequestAt?: number;
+  firstTokenAt?: number;
+  firstTextChunkForTtsAt?: number;
+  ttsRequestAt?: number;
+  ttsFirstAudioAt?: number;
+  ttsPlaybackStartAt?: number;
+  responseCompleteAt?: number;
+  sttFinalizationMs?: number;
+  llmTtftMs?: number;
+  ttsTtfaMs?: number;
+  voiceTtfrMs?: number;
+  totalResponseMs?: number;
+}
+
+function buildVoiceMetrics(): VoicePerformanceMetrics {
+  const m = voiceClock.marks;
+  const speechEnd = m.get("speech_end");
+  const sttComplete = m.get("stt_complete");
+  const apiRequest = m.get("api_request");
+  const firstToken = m.get("first_ai_token");
+  const firstChunk = m.get("tts_first_chunk_ready");
+  const ttsRequest = m.get("tts_request");
+  const ttsFirstAudio = m.get("tts_first_audio");
+  const playbackStart = m.get("tts_playback_start");
+  const responseComplete = m.get("response_complete");
+  const metrics: VoicePerformanceMetrics = {
+    speechStartAt: m.get("speech_start"),
+    speechEndAt: speechEnd,
+    sttCompleteAt: sttComplete,
+    apiRequestAt: apiRequest,
+    firstTokenAt: firstToken,
+    firstTextChunkForTtsAt: firstChunk,
+    ttsRequestAt: ttsRequest,
+    ttsFirstAudioAt: ttsFirstAudio,
+    ttsPlaybackStartAt: playbackStart,
+    responseCompleteAt: responseComplete,
+  };
+  if (speechEnd !== undefined && sttComplete !== undefined) {
+    metrics.sttFinalizationMs = sttComplete - speechEnd;
+  }
+  if (apiRequest !== undefined && firstToken !== undefined) {
+    metrics.llmTtftMs = firstToken - apiRequest;
+  }
+  const ttsStart = firstChunk ?? ttsRequest;
+  if (ttsStart !== undefined && ttsFirstAudio !== undefined) {
+    metrics.ttsTtfaMs = ttsFirstAudio - ttsStart;
+  }
+  if (speechEnd !== undefined && playbackStart !== undefined) {
+    metrics.voiceTtfrMs = playbackStart - speechEnd;
+  }
+  if (speechEnd !== undefined && responseComplete !== undefined) {
+    metrics.totalResponseMs = responseComplete - speechEnd;
+  }
+  return metrics;
+}
+
 export class VoicePipeline {
   private recognition: SpeechRecognitionLike | null = null;
   private continuousSession = false;
@@ -190,6 +250,7 @@ export class VoicePipeline {
   onConversationChange: (conversationId: string | null) => void = () => {};
   onCommand: ((text: string) => boolean) | null = null;
   onControlCommand: ((command: VoiceControlCommand) => void) | null = null;
+  onPerformance: ((metrics: VoicePerformanceMetrics) => void) | null = null;
 
   setPageContext(page: string) {
     this.pageContext = page.slice(0, 120);
@@ -702,11 +763,21 @@ export class VoicePipeline {
       if (generation !== this.requestGeneration) return;
       this.abortController = null;
       if (!answer.trim()) throw new Error("LORD returned an empty response. Retry your command.");
+      voiceMark("response_complete");
+      const perf = buildVoiceMetrics();
       logVoiceEvent("response_completed", {
         characters: answer.length,
-        firstTokenMs: voiceElapsed("first_ai_token"),
-        ttsFirstAudioMs: voiceElapsed("tts_first_audio"),
+        sttFinalizationMs: perf.sttFinalizationMs,
+        llmTtftMs: perf.llmTtftMs,
+        ttsTtfaMs: perf.ttsTtfaMs,
+        voiceTtfrMs: perf.voiceTtfrMs,
+        totalResponseMs: perf.totalResponseMs,
       });
+      try {
+        this.onPerformance?.(perf);
+      } catch {
+        // Performance listeners must not break voice turns.
+      }
 
       const assistantMessage: VoiceMessage = {
         id: crypto.randomUUID(),
@@ -847,6 +918,7 @@ export class VoicePipeline {
         const { sentences, remainder } = this.extractSentences(this.partialSentence + delta);
         this.partialSentence = remainder;
         for (const sentence of sentences) {
+          if (!voiceClock.marks.has("tts_first_chunk_ready")) voiceMark("tts_first_chunk_ready");
           this.enqueueTtsSegment(sentence);
         }
         if (this.partialSentence.length > 200) {
@@ -854,7 +926,10 @@ export class VoicePipeline {
           const boundary = splitAt > 120 ? splitAt : 200;
           const forced = this.partialSentence.slice(0, boundary).trim();
           this.partialSentence = this.partialSentence.slice(boundary).trim();
-          if (forced) this.enqueueTtsSegment(forced);
+          if (forced) {
+            if (!voiceClock.marks.has("tts_first_chunk_ready")) voiceMark("tts_first_chunk_ready");
+            this.enqueueTtsSegment(forced);
+          }
         }
       }
     };
@@ -912,9 +987,9 @@ export class VoicePipeline {
 
     const remainder = this.partialSentence.trim();
     this.partialSentence = "";
-    if (remainder && this.autoSpeak) this.enqueueTtsSegment(remainder);
-    if (this.autoSpeak && this.ttsQueue.length === 0 && this.ttsPlaybackStartedResolver) {
-      this.resolvePlaybackStarted();
+    if (remainder && this.autoSpeak) {
+      if (!voiceClock.marks.has("tts_first_chunk_ready")) voiceMark("tts_first_chunk_ready");
+      this.enqueueTtsSegment(remainder);
     }
     return answer;
   }
@@ -1006,6 +1081,7 @@ export class VoicePipeline {
         };
       });
       await audio.play();
+      if (!voiceClock.marks.has("tts_playback_start")) voiceMark("tts_playback_start");
       this.resolvePlaybackStarted();
       this.speaking = true;
       this.onStatusChange("speaking");
@@ -1042,6 +1118,7 @@ export class VoicePipeline {
 
   /** Interrupt LORD mid-reply: stop audio, clear the TTS queue, and abort the AI request. */
   interrupt() {
+    const interruptAt = Date.now();
     this.stopSpeaking();
     this.stopListening();
     this.ttsQueue = [];
@@ -1054,7 +1131,13 @@ export class VoicePipeline {
     }
     this.abortController?.abort();
     this.abortController = null;
+    logVoiceEvent("interrupt_completed", { interruptionMs: Date.now() - interruptAt });
     if (!this.processing && !this.speaking) this.resumeAfterTurn();
+  }
+
+  getLastVoiceMetrics(): VoicePerformanceMetrics | null {
+    if (voiceClock.marks.size === 0) return null;
+    return buildVoiceMetrics();
   }
 
   private async speak(text: string): Promise<boolean> {
