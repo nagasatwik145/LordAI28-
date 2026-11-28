@@ -11,6 +11,7 @@ import { App } from "@capacitor/app";
 import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
 import { useLocation } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { getSpeechRecognitionConstructor } from "@/lib/voice/webspeech-wake-engine";
 import { monitoring } from "@/lib/monitoring-service";
@@ -34,6 +35,12 @@ import {
 } from "@/lib/voice/providers";
 import type { VoiceProviderEvent, VoiceSessionOptions } from "@/lib/voice/providers/types";
 import { LORD_SYSTEM_PROMPT } from "@/config/lord-config";
+import { updateUserSettings } from "@/lib/user-settings.functions";
+import {
+  detectVoicePlaybackCapabilities,
+  supportsVoicePlayback,
+} from "@/lib/voice/playback-capability";
+import { resolveAccountVoicePreferences } from "@/lib/voice/preferences";
 
 export type VoiceAssistantState =
   | "disabled"
@@ -48,8 +55,6 @@ export type VoiceAssistantState =
   | "review"
   | "error";
 
-export type VoiceMode = "custom" | "live";
-
 type LegacyWakeStatus =
   "off" | "listening" | "heard" | "thinking" | "speaking" | "error" | "unsupported";
 
@@ -61,14 +66,12 @@ interface WakeWordContextValue {
   state: VoiceAssistantState;
   errorMessage: string;
   transcript: string;
-  wakePhrase: string;
   reply: string;
   messages: VoiceMessage[];
   activeConversationId: string | null;
   voiceOutputEnabled: boolean;
   voiceOutputSupported: boolean;
-  voiceMode: VoiceMode;
-  lordLiveAvailable: boolean;
+  voiceRate: number;
   toggle: () => void;
   enable: () => Promise<void>;
   stop: () => void;
@@ -80,18 +83,19 @@ interface WakeWordContextValue {
   endVoiceConversation: () => void;
   submitText: (text: string) => Promise<void>;
   setCommandHandler: (handler: ((text: string) => boolean) | null) => void;
-  setVoiceMode: (mode: VoiceMode) => void;
   retryLast: () => Promise<void>;
   loadConversation: (conversationId: string) => Promise<void>;
   startNewConversation: () => void;
   stopSpeaking: () => void;
-  setVoiceOutputEnabled: (enabled: boolean) => void;
+  saveVoicePreferences: (preferences: {
+    auto_speak?: boolean;
+    voice_rate?: number;
+  }) => Promise<boolean>;
   clearMessages: () => void;
   interrupt: () => void;
 }
 
 const WakeWordContext = createContext<WakeWordContextValue | undefined>(undefined);
-const VOICE_OUTPUT_KEY = "lord-voice-output-enabled";
 
 function asLegacyStatus(state: VoiceAssistantState, supported: boolean): LegacyWakeStatus {
   switch (state) {
@@ -150,20 +154,19 @@ export function WakeWordProvider({
   voiceId?: string | null;
 }) {
   const queryClient = useQueryClient();
+  const saveUserSettings = useServerFn(updateUserSettings);
   const location = useLocation();
   const [state, setState] = useState<VoiceAssistantState>("disabled");
   const [errorMessage, setErrorMessage] = useState("");
   const [transcript, setTranscript] = useState("");
-  const [wakePhrase, setWakePhrase] = useState("");
   const [reply, setReply] = useState("");
   const [messages, setMessages] = useState<VoiceMessage[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [voiceOutputEnabled, setVoiceOutputState] = useState(autoSpeak);
+  const [currentVoiceRate, setCurrentVoiceRate] = useState(voiceRate);
   const [userId, setUserId] = useState<string | null>(null);
-  const [voiceMode, setVoiceModeState] = useState<VoiceMode>("custom");
   const [supported, setSupported] = useState(false);
   const [voiceOutputSupported, setVoiceOutputSupported] = useState(false);
-  const voiceOutputOverrideRef = useRef(false);
   const pipelineRef = useRef<VoicePipeline | null>(null);
   const orchestratorRef = useRef<VoiceOrchestrator | null>(null);
   const adapterRef = useRef<ReturnType<typeof createFishAudioAdapter> | null>(null);
@@ -180,7 +183,7 @@ export function WakeWordProvider({
     setSupported(
       Boolean(navigator.mediaDevices?.getUserMedia) && Boolean(getSpeechRecognitionConstructor()),
     );
-    setVoiceOutputSupported("speechSynthesis" in window);
+    setVoiceOutputSupported(supportsVoicePlayback(detectVoicePlaybackCapabilities()));
   }, []);
 
   useEffect(() => {
@@ -242,25 +245,44 @@ export function WakeWordProvider({
     [stop, updateState],
   );
 
-  const setVoiceOutputEnabled = useCallback((enabled: boolean) => {
-    voiceOutputOverrideRef.current = true;
-    setVoiceOutputState(enabled);
-    try {
-      localStorage.setItem(VOICE_OUTPUT_KEY, String(enabled));
-    } catch {
-      // The preference remains available for this session if storage is blocked.
-    }
-    pipelineRef.current?.setVoiceOutput(enabled);
-    orchestratorRef.current?.setVoiceOutput(enabled);
-  }, []);
-
-  const setVoiceMode = useCallback((mode: VoiceMode) => {
-    setVoiceModeState(mode);
-  }, []);
+  const saveVoicePreferences = useCallback(
+    async (preferences: { auto_speak?: boolean; voice_rate?: number }) => {
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      const accountBacked = Boolean(authData.user);
+      if (accountBacked) await saveUserSettings({ data: preferences });
+      const resolved = resolveAccountVoicePreferences({
+        auto_speak: preferences.auto_speak ?? voiceOutputEnabled,
+        voice_rate: preferences.voice_rate ?? currentVoiceRate,
+      });
+      setVoiceOutputState(resolved.auto_speak);
+      setCurrentVoiceRate(resolved.voice_rate);
+      pipelineRef.current?.setVoiceOutput(resolved.auto_speak);
+      orchestratorRef.current?.setVoiceOutput(resolved.auto_speak);
+      pipelineRef.current?.setVoiceRate(resolved.voice_rate);
+      orchestratorRef.current?.setVoiceRate(resolved.voice_rate);
+      if (accountBacked) {
+        queryClient.setQueryData(
+          ["user_settings"],
+          (previous: Record<string, unknown> | undefined) => ({
+            default_mode: "balanced",
+            voice_id: null,
+            notifications_enabled: true,
+            theme: "dark",
+            ...previous,
+            ...resolved,
+          }),
+        );
+        await queryClient.invalidateQueries({ queryKey: ["user_settings"] });
+      }
+      return accountBacked;
+    },
+    [currentVoiceRate, queryClient, saveUserSettings, voiceOutputEnabled],
+  );
 
   const wirePipeline = useCallback(() => {
     if (pipelineRef.current) return pipelineRef.current;
-    const pipeline = new VoicePipeline(mode, voiceOutputEnabled, voiceRate, voiceId);
+    const pipeline = new VoicePipeline(mode, voiceOutputEnabled, currentVoiceRate, voiceId);
     pipeline.setPageContext(getVoicePageContext(location.pathname));
     pipeline.onControlCommand = (command) => controlHandlerRef.current(command);
     pipeline.onStatusChange = (pipelineStatus: VoicePipelineStatus) => {
@@ -317,7 +339,7 @@ export function WakeWordProvider({
     queryClient,
     updateState,
     voiceOutputEnabled,
-    voiceRate,
+    currentVoiceRate,
     voiceId,
     handleOrchestratorEvent,
   ]);
@@ -326,6 +348,19 @@ export function WakeWordProvider({
     orchestratorRef.current?.setVoiceId(voiceId);
     pipelineRef.current?.setVoiceId(voiceId);
   }, [voiceId]);
+
+  useEffect(() => {
+    const preferences = resolveAccountVoicePreferences({
+      auto_speak: autoSpeak,
+      voice_rate: voiceRate,
+    });
+    setVoiceOutputState(preferences.auto_speak);
+    setCurrentVoiceRate(preferences.voice_rate);
+    pipelineRef.current?.setVoiceOutput(preferences.auto_speak);
+    orchestratorRef.current?.setVoiceOutput(preferences.auto_speak);
+    pipelineRef.current?.setVoiceRate(preferences.voice_rate);
+    orchestratorRef.current?.setVoiceRate(preferences.voice_rate);
+  }, [autoSpeak, voiceRate]);
 
   const enable = useCallback(async () => {
     enabledRef.current = false;
@@ -380,7 +415,7 @@ export function WakeWordProvider({
       conversationId: activeConversationId ?? undefined,
       mode,
       voiceId,
-      voiceRate,
+      voiceRate: currentVoiceRate,
       autoSpeak: voiceOutputEnabled,
       pageContext: getVoicePageContext(location.pathname),
       systemPrompt: LORD_SYSTEM_PROMPT,
@@ -392,7 +427,7 @@ export function WakeWordProvider({
       activeConversationId,
       mode,
       voiceId,
-      voiceRate,
+      currentVoiceRate,
       voiceOutputEnabled,
       location.pathname,
       messages,
@@ -407,6 +442,22 @@ export function WakeWordProvider({
       }
       return;
     }
+
+    // Unlock browser audio policy synchronously on user gesture
+    try {
+      const AudioContextClass =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioContextClass) {
+        const audioCtx = new AudioContextClass();
+        if (audioCtx.state === "suspended") {
+          void audioCtx.resume();
+        }
+      }
+    } catch {
+      // Ignore audio context errors
+    }
+
     permissionInFlightRef.current = true;
     const requestId = ++permissionRequestRef.current;
     updateState("requesting_permission");
@@ -417,10 +468,7 @@ export function WakeWordProvider({
       continuousSessionRef.current = true;
       enabledRef.current = true;
       await wirePipeline();
-      await orchestratorRef.current?.startSession(
-        buildSessionOptions(),
-        voiceMode === "live" ? "gemini-live" : "fish-audio",
-      );
+      await orchestratorRef.current?.startSession(buildSessionOptions(), "fish-audio");
     } catch (error) {
       continuousSessionRef.current = false;
       enabledRef.current = false;
@@ -429,7 +477,7 @@ export function WakeWordProvider({
     } finally {
       if (requestId === permissionRequestRef.current) permissionInFlightRef.current = false;
     }
-  }, [supported, updateState, wirePipeline, buildSessionOptions, voiceMode]);
+  }, [supported, updateState, wirePipeline, buildSessionOptions]);
 
   const pauseVoiceConversation = useCallback(() => {
     continuousSessionRef.current = false;
@@ -476,14 +524,11 @@ export function WakeWordProvider({
       const orch = orchestratorRef.current;
       if (!orch) return;
       if (!orch.isSessionActive()) {
-        await orch.startSession(
-          buildSessionOptions(),
-          voiceMode === "live" ? "gemini-live" : "fish-audio",
-        );
+        await orch.startSession(buildSessionOptions(), "fish-audio");
       }
       await orch.sendText(text);
     },
-    [wirePipeline, buildSessionOptions, voiceMode],
+    [wirePipeline, buildSessionOptions],
   );
   const stopListening = useCallback(() => {
     if (stateRef.current !== "command_listening") return;
@@ -506,7 +551,6 @@ export function WakeWordProvider({
     async (conversationId: string) => {
       stop();
       setErrorMessage("");
-      setWakePhrase("");
       try {
         await wirePipeline().loadConversation(conversationId);
       } catch (error) {
@@ -520,7 +564,6 @@ export function WakeWordProvider({
   const startNewConversation = useCallback(() => {
     stop();
     wirePipeline().startNewConversation();
-    setWakePhrase("");
     setErrorMessage("");
   }, [stop, wirePipeline]);
   const stopSpeaking = useCallback(() => adapterRef.current?.getPipeline()?.stopSpeaking(), []);
@@ -584,20 +627,6 @@ export function WakeWordProvider({
     });
     return () => data.subscription.unsubscribe();
   }, [updateState]);
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(VOICE_OUTPUT_KEY);
-      if (saved !== null) {
-        voiceOutputOverrideRef.current = true;
-        setVoiceOutputState(saved === "true" && voiceOutputSupported);
-      } else if (!voiceOutputOverrideRef.current) {
-        setVoiceOutputState(autoSpeak && voiceOutputSupported);
-      }
-    } catch {
-      // Keep the setting supplied by the account profile.
-    }
-  }, [autoSpeak, voiceOutputSupported]);
 
   useEffect(() => {
     orchestratorRef.current?.setVoiceOutput(voiceOutputEnabled);
@@ -708,12 +737,6 @@ export function WakeWordProvider({
   );
 
   const legacyStatus = asLegacyStatus(state, supported);
-  const lordLiveAvailable = Boolean(
-    orchestratorRef.current &&
-    (orchestratorRef.current.isProviderAvailable("gemini-live") ||
-      orchestratorRef.current.isProviderAvailable("openai-realtime")),
-  );
-
   const value: WakeWordContextValue = {
     enabled: enabledRef.current || state === "requesting_permission",
     supported,
@@ -722,14 +745,12 @@ export function WakeWordProvider({
     state,
     errorMessage,
     transcript,
-    wakePhrase,
     reply,
     messages,
     activeConversationId,
     voiceOutputEnabled,
     voiceOutputSupported,
-    voiceMode,
-    lordLiveAvailable,
+    voiceRate: currentVoiceRate,
     toggle,
     enable,
     stop,
@@ -741,12 +762,11 @@ export function WakeWordProvider({
     endVoiceConversation,
     submitText,
     setCommandHandler,
-    setVoiceMode,
     retryLast,
     loadConversation,
     startNewConversation,
     stopSpeaking,
-    setVoiceOutputEnabled,
+    saveVoicePreferences,
     clearMessages,
     interrupt,
   };

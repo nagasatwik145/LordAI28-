@@ -180,6 +180,14 @@ export class FishAudioAdapter extends BaseVoiceProvider implements VoiceProvider
     if (this.options) this.options.voiceId = voiceId;
   }
 
+  setVoiceRate(voiceRate: number): void {
+    const pipeline = this.pipeline ?? this.externalPipeline;
+    pipeline?.setVoiceRate(voiceRate);
+    if (this.options && Number.isFinite(voiceRate)) {
+      this.options.voiceRate = Math.min(2, Math.max(0.5, voiceRate));
+    }
+  }
+
   setVoiceOutput(enabled: boolean): void {
     const pipeline = this.pipeline ?? this.externalPipeline;
     pipeline?.setVoiceOutput(enabled);

@@ -2,8 +2,8 @@ import { CHAT_REGISTRY, PROVIDER_REGISTRY } from "@/config/lord-config";
 
 /** Models explicitly included in the Free tier. New registry entries default to Pro. */
 export const FREE_CHAT_MODEL_IDS = Object.freeze([
-  "cohere/north-mini-code:free",
-  "google/gemma-3-27b-it",
+  "google/gemma-4-31b-it:free",
+  "openai/gpt-oss-20b:free",
 ] as const);
 const FREE_MODEL_SET: ReadonlySet<string> = new Set(FREE_CHAT_MODEL_IDS);
 

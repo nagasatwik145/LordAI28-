@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CHAT_MODEL_MAP } from "@/config/lord-config";
 import {
   CHAT_MODEL_CATALOG,
   FREE_CHAT_MODEL_IDS,
@@ -14,12 +15,25 @@ describe("subscription access to registered chat models", () => {
 
   it("allows Free accounts exactly the two named models", () => {
     expect(getAccessibleChatModelIds(configuredModelIds, false)).toEqual([
-      "cohere/north-mini-code:free",
-      "google/gemma-3-27b-it",
+      "google/gemma-4-31b-it:free",
+      "openai/gpt-oss-20b:free",
     ]);
     expect(FREE_CHAT_MODEL_IDS.every((id) => isFreeChatModel(id))).toBe(true);
     expect(isFreeChatModel("future-vendor/future-model")).toBe(false);
     expect(hasChatModelAccess("future-vendor/future-model", false)).toBe(false);
+  });
+
+  it("only allowlists enabled zero-cost models for Free accounts", () => {
+    for (const modelId of FREE_CHAT_MODEL_IDS) {
+      const model = CHAT_MODEL_CATALOG.find((entry) => entry.id === modelId);
+      expect(model).toBeDefined();
+      expect(model?.proOnly).toBe(false);
+      const configured = CHAT_MODEL_MAP.get(modelId);
+      expect(configured?.pricing.inputPer1MTokens).toBe(0);
+      expect(configured?.pricing.outputPer1MTokens).toBe(0);
+    }
+    expect(configuredModelIds).not.toContain("cohere/north-mini-code:free");
+    expect(isFreeChatModel("google/gemma-3-27b-it")).toBe(false);
   });
 
   it("unlocks every configured model for Pro accounts", () => {

@@ -147,6 +147,7 @@ export class VoiceOrchestrator {
       this.status(kind === "fish-audio" ? "listening" : "listening");
       return kind;
     } catch (error) {
+      const sessionOptions = this.options;
       this.activeAdapter = null;
       this.activeKind = null;
       this.options = null;
@@ -158,7 +159,7 @@ export class VoiceOrchestrator {
         !this.fallbackAttempted.has("fish-audio")
       ) {
         this.fallbackAttempted.add("fish-audio");
-        return this.startSession(this.options!, "fish-audio");
+        return this.startSession(sessionOptions!, "fish-audio");
       }
       throw error;
     }
@@ -203,6 +204,13 @@ export class VoiceOrchestrator {
   setVoiceId(voiceId: string | null): void {
     if (this.options) this.options.voiceId = voiceId;
     this.activeAdapter?.setVoiceId(voiceId);
+  }
+
+  setVoiceRate(voiceRate: number): void {
+    if (this.options && Number.isFinite(voiceRate)) {
+      this.options.voiceRate = Math.min(2, Math.max(0.5, voiceRate));
+    }
+    this.activeAdapter?.setVoiceRate(voiceRate);
   }
 
   setVoiceOutput(enabled: boolean): void {

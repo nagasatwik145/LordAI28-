@@ -30,6 +30,7 @@ import { cn } from "@/lib/utils";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { isMissingColumnError } from "@/lib/voice/voice-pipeline";
 import { parseVoiceMissionCommand, type VoiceMissionCommand } from "@/lib/voice/mission-command";
+import { nextMissionControlOpen } from "@/lib/voice/mission-control-state";
 
 export const Route = createFileRoute("/_authenticated/voice")({
   head: () => ({ meta: [{ title: "LORD AI — Voice Assistant" }] }),
@@ -89,12 +90,12 @@ function VoicePage() {
     state,
     errorMessage,
     transcript,
-    wakePhrase,
     reply,
     messages,
     activeConversationId,
     voiceOutputEnabled,
     voiceOutputSupported,
+    saveVoicePreferences,
     startTapToTalk,
     startVoiceConversation,
     pauseVoiceConversation,
@@ -105,13 +106,9 @@ function VoicePage() {
     loadConversation,
     startNewConversation,
     stopSpeaking,
-    setVoiceOutputEnabled,
     stopListening,
     setCommandHandler,
     interrupt,
-    voiceMode,
-    setVoiceMode,
-    lordLiveAvailable,
   } = useWakeWord();
   const [subtitlesEnabled, setSubtitlesEnabled] = usePersistedState("voice-subtitles", true);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -121,6 +118,10 @@ function VoicePage() {
   );
   const [missionBusy, setMissionBusy] = useState(false);
   const [missionNotice, setMissionNotice] = useState("");
+  const [missionControlOpen, setMissionControlOpen] = useState(false);
+  const [voicePreferenceBusy, setVoicePreferenceBusy] = useState(false);
+  const [voicePreferenceError, setVoicePreferenceError] = useState("");
+  const [voicePreferenceNotice, setVoicePreferenceNotice] = useState("");
   const [missionResult, setMissionResult] = useState<VoiceMission | null>(null);
   const [recentMissions, setRecentMissions] = useState<VoiceMission[]>([]);
   const initialConversationHandledRef = useRef(false);
@@ -247,6 +248,7 @@ function VoicePage() {
     (heard: string) => {
       const command = parseVoiceMissionCommand(heard);
       if (!command) return false;
+      setMissionControlOpen((open) => nextMissionControlOpen(open, "voice-command"));
       setPendingMissionAction(null);
       setMissionResult(null);
       setMissionNotice("");
@@ -428,9 +430,7 @@ function VoicePage() {
             {status}
           </p>
           <p className="mt-1 font-mono text-[9px] uppercase tracking-[0.18em] text-muted-foreground">
-            {voiceMode === "live"
-              ? "LORD LIVE (native speech-to-speech)"
-              : "LORD CUSTOM VOICE (Fish Audio)"}
+            "LORD CUSTOM VOICE · Fish Audio"
           </p>
           {state === "disabled" && (
             <p className="mt-2 max-w-md text-xs leading-relaxed text-muted-foreground">
@@ -439,6 +439,10 @@ function VoicePage() {
               browser; text chat remains available as a fallback.
             </p>
           )}
+          <p className="mt-1 max-w-md text-[11px] leading-relaxed text-muted-foreground">
+            LORD LIVE is coming soon. Fish Audio with browser speech recognition is the available
+            voice mode.
+          </p>
           {!supported && (
             <p role="status" className="mt-2 max-w-md text-xs leading-relaxed text-amber-100/80">
               This browser does not provide speech recognition. You can still send commands using
@@ -545,8 +549,29 @@ function VoicePage() {
             </button>
             <button
               type="button"
-              onClick={() => setVoiceOutputEnabled(!voiceOutputEnabled)}
-              disabled={!voiceOutputSupported}
+              onClick={() => {
+                const nextValue = !voiceOutputEnabled;
+                setVoicePreferenceBusy(true);
+                setVoicePreferenceError("");
+                setVoicePreferenceNotice("");
+                void saveVoicePreferences({ auto_speak: nextValue })
+                  .then((accountBacked) =>
+                    setVoicePreferenceNotice(
+                      accountBacked
+                        ? "Spoken-reply preference saved to your account."
+                        : "Preference applies for this guest session only.",
+                    ),
+                  )
+                  .catch((error: unknown) => {
+                    setVoicePreferenceError(
+                      error instanceof Error
+                        ? error.message
+                        : "Could not save spoken-reply preference.",
+                    );
+                  })
+                  .finally(() => setVoicePreferenceBusy(false));
+              }}
+              disabled={!voiceOutputSupported || voicePreferenceBusy}
               aria-pressed={voiceOutputEnabled}
               className="inline-flex min-h-10 items-center gap-2 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45"
             >
@@ -555,32 +580,15 @@ function VoicePage() {
               ) : (
                 <VolumeX className="h-4 w-4" />
               )}
-              Spoken replies {voiceOutputEnabled ? "on" : "off"}
+              {voicePreferenceBusy
+                ? "Saving spoken replies…"
+                : voiceOutputSupported
+                  ? `Spoken replies ${voiceOutputEnabled ? "on" : "off"}`
+                  : "Spoken replies unavailable"}
             </button>
-            <button
-              type="button"
-              onClick={() => setVoiceMode(voiceMode === "custom" ? "live" : "custom")}
-              disabled={voiceMode === "live" && !lordLiveAvailable}
-              aria-pressed={voiceMode === "live"}
-              title={
-                voiceMode === "live" && !lordLiveAvailable
-                  ? "LORD LIVE is not available. Enable Gemini Live or OpenAI Realtime in settings."
-                  : `Switch to ${voiceMode === "live" ? "LORD CUSTOM VOICE" : "LORD LIVE"}`
-              }
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45"
-            >
-              {voiceMode === "live" ? (
-                <>
-                  <span className="text-[10px]">LIVE</span>
-                  LORD Live
-                </>
-              ) : (
-                <>
-                  <span className="text-[10px]">CUSTOM</span>
-                  LORD Custom Voice
-                </>
-              )}
-            </button>
+            <span className="inline-flex min-h-10 items-center gap-2 px-2 text-xs text-muted-foreground">
+              LORD LIVE · Coming soon
+            </span>
             {messages.length > 0 && (
               <button
                 type="button"
@@ -591,139 +599,177 @@ function VoicePage() {
               </button>
             )}
           </div>
-        </section>
-
-        <section
-          className="mb-4 w-full max-w-3xl rounded-xl border border-cyan-200/15 bg-cyan-200/[0.035] p-4 text-left"
-          aria-labelledby="voice-mission-title"
-        >
-          <h2 id="voice-mission-title" className="font-semibold text-cyan-100">
-            Mission control
-          </h2>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            Say “start mission to …”, “pause mission”, “resume mission”, “cancel mission”, or “check
-            mission progress”. LORD shows the recognized words and asks you to confirm every change
-            before it happens.
-          </p>
-          {pendingMissionAction && (
-            <div className="mt-3 rounded-lg border border-amber-200/20 bg-amber-200/[0.04] p-3">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-100">
-                Please review what LORD heard
-              </p>
-              <blockquote className="mt-2 break-words text-sm text-foreground">
-                “{pendingMissionAction.heard}”
-              </blockquote>
-              <p className="mt-2 text-xs text-muted-foreground">
-                {pendingMissionAction.action === "plan"
-                  ? `Create a proposed plan for: ${pendingMissionAction.goal}`
-                  : `${pendingMissionAction.action} mission: ${pendingMissionAction.title}`}
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => void confirmMissionAction()}
-                  disabled={missionBusy}
-                  className="min-h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
-                >
-                  {missionBusy
-                    ? "Working…"
-                    : pendingMissionAction.action === "plan"
-                      ? "Confirm plan"
-                      : pendingMissionAction.action === "run"
-                        ? "Confirm and run"
-                        : pendingMissionAction.action === "resume"
-                          ? "Confirm and resume"
-                          : pendingMissionAction.action === "pause"
-                            ? "Confirm pause"
-                            : "Confirm cancellation"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPendingMissionAction(null)}
-                  disabled={missionBusy}
-                  className="min-h-10 rounded-lg border border-border/70 px-4 text-sm text-foreground disabled:opacity-50"
-                >
-                  Do not proceed
-                </button>
-              </div>
-            </div>
-          )}
-          {missionNotice && (
-            <p
-              role="status"
-              aria-live="polite"
-              className="mt-3 rounded-lg border border-border/50 bg-background/35 p-3 text-sm text-foreground/90"
-            >
-              {missionNotice}
+          {voicePreferenceError && (
+            <p role="alert" className="mt-2 text-center text-xs text-destructive">
+              {voicePreferenceError}
             </p>
           )}
-          {missionResult && (
-            <div className="mt-3 rounded-lg border border-border/50 bg-background/25 p-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <p className="font-medium text-foreground">{missionResult.title}</p>
-                  <p className="mt-1 break-words text-xs text-muted-foreground">
-                    {missionResult.goal}
-                  </p>
-                </div>
-                <span className="rounded-full border border-cyan-200/20 px-2 py-1 text-xs text-cyan-100">
-                  {missionResult.status}
-                </span>
-              </div>
-              <div
-                className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10"
-                role="progressbar"
-                aria-valuenow={missionResult.progress.percent}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-label="Mission progress"
-              >
-                <div
-                  className="h-full bg-cyan-300 transition-[width]"
-                  style={{ width: `${missionResult.progress.percent}%` }}
-                />
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {missionResult.progress.completed} of {missionResult.progress.total} steps complete
-              </p>
-              <ol className="mt-3 space-y-2">
-                {missionResult.steps.map((step, index) => (
-                  <li key={step.id} className="border-t border-border/40 pt-2 text-sm">
-                    <p>
-                      {index + 1}. {step.title}{" "}
-                      <span className="text-muted-foreground">· {step.status}</span>
-                    </p>
-                    {step.result && (
-                      <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
-                        {step.result}
-                      </p>
-                    )}
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
-          {recentMissions.length > 0 && (
-            <details className="mt-3">
-              <summary className="min-h-10 cursor-pointer py-2 text-xs font-medium text-cyan-100">
-                Recent missions ({recentMissions.length})
-              </summary>
-              <ul className="space-y-2">
-                {recentMissions.slice(0, 5).map((mission) => (
-                  <li
-                    key={mission.id}
-                    className="flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pt-2 text-xs"
-                  >
-                    <span className="min-w-0 break-words text-foreground">{mission.title}</span>
-                    <span className="shrink-0 text-muted-foreground">
-                      {mission.status} · {mission.progress.percent}%
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </details>
+          {voicePreferenceNotice && (
+            <p role="status" className="mt-2 text-center text-xs text-muted-foreground">
+              {voicePreferenceNotice}
+            </p>
           )}
         </section>
+
+        <div className="mb-4 w-full max-w-3xl rounded-xl border border-cyan-200/15 bg-cyan-200/[0.035] text-left">
+          <button
+            type="button"
+            aria-expanded={missionControlOpen}
+            aria-controls="voice-mission-panel"
+            disabled={Boolean(pendingMissionAction)}
+            onClick={() =>
+              setMissionControlOpen((open) =>
+                nextMissionControlOpen(open, "toggle", Boolean(pendingMissionAction)),
+              )
+            }
+            className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span>
+              <span className="block font-semibold text-cyan-100">Mission Control</span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">
+                Optional voice mission commands and progress
+              </span>
+            </span>
+            <span aria-hidden="true" className="text-cyan-100">
+              {missionControlOpen ? "−" : "+"}
+            </span>
+          </button>
+          {missionControlOpen && (
+            <section
+              id="voice-mission-panel"
+              className="border-t border-cyan-200/10 p-4"
+              aria-labelledby="voice-mission-title"
+            >
+              <h2 id="voice-mission-title" className="font-semibold text-cyan-100">
+                Voice mission commands
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                Say “start mission to …”, “pause mission”, “resume mission”, “cancel mission”, or
+                “check mission progress”. LORD shows the recognized words and asks you to confirm
+                every change before it happens.
+              </p>
+              {pendingMissionAction && (
+                <div className="mt-3 rounded-lg border border-amber-200/20 bg-amber-200/[0.04] p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-100">
+                    Please review what LORD heard
+                  </p>
+                  <blockquote className="mt-2 break-words text-sm text-foreground">
+                    “{pendingMissionAction.heard}”
+                  </blockquote>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {pendingMissionAction.action === "plan"
+                      ? `Create a proposed plan for: ${pendingMissionAction.goal}`
+                      : `${pendingMissionAction.action} mission: ${pendingMissionAction.title}`}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void confirmMissionAction()}
+                      disabled={missionBusy}
+                      className="min-h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+                    >
+                      {missionBusy
+                        ? "Working…"
+                        : pendingMissionAction.action === "plan"
+                          ? "Confirm plan"
+                          : pendingMissionAction.action === "run"
+                            ? "Confirm and run"
+                            : pendingMissionAction.action === "resume"
+                              ? "Confirm and resume"
+                              : pendingMissionAction.action === "pause"
+                                ? "Confirm pause"
+                                : "Confirm cancellation"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingMissionAction(null)}
+                      disabled={missionBusy}
+                      className="min-h-10 rounded-lg border border-border/70 px-4 text-sm text-foreground disabled:opacity-50"
+                    >
+                      Do not proceed
+                    </button>
+                  </div>
+                </div>
+              )}
+              {missionNotice && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="mt-3 rounded-lg border border-border/50 bg-background/35 p-3 text-sm text-foreground/90"
+                >
+                  {missionNotice}
+                </p>
+              )}
+              {missionResult && (
+                <div className="mt-3 rounded-lg border border-border/50 bg-background/25 p-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="font-medium text-foreground">{missionResult.title}</p>
+                      <p className="mt-1 break-words text-xs text-muted-foreground">
+                        {missionResult.goal}
+                      </p>
+                    </div>
+                    <span className="rounded-full border border-cyan-200/20 px-2 py-1 text-xs text-cyan-100">
+                      {missionResult.status}
+                    </span>
+                  </div>
+                  <div
+                    className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10"
+                    role="progressbar"
+                    aria-valuenow={missionResult.progress.percent}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label="Mission progress"
+                  >
+                    <div
+                      className="h-full bg-cyan-300 transition-[width]"
+                      style={{ width: `${missionResult.progress.percent}%` }}
+                    />
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {missionResult.progress.completed} of {missionResult.progress.total} steps
+                    complete
+                  </p>
+                  <ol className="mt-3 space-y-2">
+                    {missionResult.steps.map((step, index) => (
+                      <li key={step.id} className="border-t border-border/40 pt-2 text-sm">
+                        <p>
+                          {index + 1}. {step.title}{" "}
+                          <span className="text-muted-foreground">· {step.status}</span>
+                        </p>
+                        {step.result && (
+                          <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+                            {step.result}
+                          </p>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+              {recentMissions.length > 0 && (
+                <details className="mt-3">
+                  <summary className="min-h-10 cursor-pointer py-2 text-xs font-medium text-cyan-100">
+                    Recent missions ({recentMissions.length})
+                  </summary>
+                  <ul className="space-y-2">
+                    {recentMissions.slice(0, 5).map((mission) => (
+                      <li
+                        key={mission.id}
+                        className="flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pt-2 text-xs"
+                      >
+                        <span className="min-w-0 break-words text-foreground">{mission.title}</span>
+                        <span className="shrink-0 text-muted-foreground">
+                          {mission.status} · {mission.progress.percent}%
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </section>
+          )}
+        </div>
 
         <p className="mb-4 max-w-3xl text-center text-[11px] leading-relaxed text-muted-foreground">
           Microphone permission is requested only after you activate voice. Your browser or Android
@@ -778,9 +824,6 @@ function VoicePage() {
               aria-live="polite"
               aria-relevant="additions text"
             >
-              {wakePhrase && (
-                <p className="text-xs text-cyan-100/65">Wake phrase: “{wakePhrase}”</p>
-              )}
               {messages.map((message) => (
                 <article
                   key={message.id}
@@ -824,7 +867,7 @@ function VoicePage() {
                   </p>
                 </article>
               )}
-              {!messages.length && !wakePhrase && !transcript && (
+              {!messages.length && !transcript && (
                 <p className="py-5 text-center text-xs text-muted-foreground">
                   Your transcript and LORD’s actual responses will appear here.
                 </p>

@@ -71,6 +71,35 @@ describe("streamChat", () => {
     expect(body).toContain("Lord is ready.");
   });
 
+  it.each([
+    ["unsupported_model", 404],
+    ["unavailable", 503],
+  ] as const)("falls back after a recoverable %s provider failure", async (kind, status) => {
+    mocks.streamChat
+      .mockImplementationOnce(async function* () {
+        yield "";
+        throw new OpenRouterError(kind, status);
+      })
+      .mockImplementationOnce(() => tokens("Fallback response."));
+
+    const response = streamChat(
+      [{ role: "system", content: "Voice responses should be concise." }, { role: "user", content: "Help me" }],
+      undefined,
+      ["google/gemma-4-31b-it:free", "openai/gpt-oss-20b:free"],
+      "00000000-0000-4000-8000-000000000008",
+      [],
+      700,
+    );
+
+    expect(await response.text()).toContain("Fallback response.");
+    expect(mocks.streamChat.mock.calls.map((call) => call[1])).toEqual([
+      "google/gemma-4-31b-it:free",
+      "openai/gpt-oss-20b:free",
+    ]);
+    expect(mocks.streamChat.mock.calls[1][0]).toEqual(mocks.streamChat.mock.calls[0][0]);
+    expect(mocks.streamChat.mock.calls[1][3]).toBe(700);
+  });
+
   it("honors a Retry-After longer than the bounded fallback window", async () => {
     mocks.streamChat.mockImplementationOnce(async function* () {
       yield "";
@@ -213,13 +242,14 @@ describe("streamChat", () => {
     const response = streamChat(
       [{ role: "user", content: "hello" }],
       undefined,
-      ["limited-model:free"],
+      ["limited-model:free", "second-limited-model:free"],
       "00000000-0000-4000-8000-000000000003",
     );
     const body = await response.text();
 
     expect(body).toContain("00000000-0000-4000-8000-000000000003");
     expect(body).toContain("AI_RATE_LIMITED");
+    expect(mocks.streamChat).toHaveBeenCalledTimes(2);
     expect(body).not.toContain("hello");
   });
 });

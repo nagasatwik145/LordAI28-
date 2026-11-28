@@ -41,9 +41,9 @@ describe("LORD Council", () => {
   it("respects the Free model allowlist and chooses distinct configured models", () => {
     const selected = selectCouncilModels([...CHAT_MODEL_MAP.keys()], false, "coding");
     expect(selected.map((model) => model.id).sort()).toEqual(
-      ["cohere/north-mini-code:free", "google/gemma-3-27b-it"].sort(),
+      ["google/gemma-4-31b-it:free", "openai/gpt-oss-20b:free"].sort(),
     );
-    expect(selectCouncilModels(["google/gemma-3-27b-it"], false, "general")).toHaveLength(1);
+    expect(selectCouncilModels(["google/gemma-4-31b-it:free"], false, "general")).toHaveLength(1);
   });
 
   it("does not spend Council calls on straightforward general requests", () => {
@@ -55,7 +55,7 @@ describe("LORD Council", () => {
   });
 
   it("labels a one-model response as reduced mode", async () => {
-    const model = CHAT_MODEL_MAP.get("cohere/north-mini-code:free");
+    const model = CHAT_MODEL_MAP.get("google/gemma-4-31b-it:free");
     if (!model) throw new Error("Expected registered Free model.");
     const client = streamFor(() => "A single-model answer.");
     const result = await collectCouncilResponse(
@@ -74,19 +74,19 @@ describe("LORD Council", () => {
 
   it("caps the estimated cost using configured model pricing", () => {
     const models = selectCouncilModels(
-      ["cohere/north-mini-code:free", "google/gemma-3-27b-it"],
-      false,
+      ["google/gemma-3-27b-it"],
+      true,
       "general",
     );
     const estimated = estimateCouncilCostUsd(models, 12_000, 400);
     expect(estimated).toBeGreaterThan(0);
     expect(estimateCouncilCostUsd(models, 12_000, 400, 1)).toBe(estimated * 2);
-    expect(estimateCouncilCostUsd([models[0]], 100, 100)).toBe(0);
+    expect(estimateCouncilCostUsd([models[0]], 100, 100)).toBeGreaterThan(0);
   });
 
   it("keeps one failed provider visible and still synthesizes the successful contribution", async () => {
     const models = selectCouncilModels(
-      ["cohere/north-mini-code:free", "google/gemma-3-27b-it"],
+      ["google/gemma-4-31b-it:free", "openai/gpt-oss-20b:free"],
       false,
       "general",
     );
@@ -114,7 +114,7 @@ describe("LORD Council", () => {
 
   it("retries a transient provider rate limit only within the configured retry budget", async () => {
     const models = selectCouncilModels(
-      ["cohere/north-mini-code:free", "google/gemma-3-27b-it"],
+      ["google/gemma-4-31b-it:free", "openai/gpt-oss-20b:free"],
       false,
       "general",
     );
@@ -142,7 +142,7 @@ describe("LORD Council", () => {
 
   it("reports contradictory positions for side-by-side review", async () => {
     const models = selectCouncilModels(
-      ["cohere/north-mini-code:free", "google/gemma-3-27b-it"],
+      ["google/gemma-4-31b-it:free", "openai/gpt-oss-20b:free"],
       false,
       "general",
     );
@@ -168,7 +168,7 @@ describe("LORD Council", () => {
     const controller = new AbortController();
     controller.abort(new DOMException("Cancelled", "AbortError"));
     const models = selectCouncilModels(
-      ["cohere/north-mini-code:free", "google/gemma-3-27b-it"],
+      ["google/gemma-4-31b-it:free", "openai/gpt-oss-20b:free"],
       false,
       "general",
     );

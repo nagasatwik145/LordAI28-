@@ -129,6 +129,9 @@ export function streamChat(
               (normalized.kind === "network" ||
                 normalized.kind === "rate_limit" ||
                 normalized.kind === "unavailable" ||
+                // Upstream model removal/disablement should fall through to
+                // the next already-eligible candidate.
+                normalized.kind === "unsupported_model" ||
                 normalized.kind === "request");
             if (!canRetry) throw error;
             console.warn("Model attempt failed", {

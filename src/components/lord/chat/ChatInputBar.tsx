@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, type KeyboardEvent } from "react";
 import { motion } from "framer-motion";
-import { Send, Mic, Loader2, Plus } from "lucide-react";
+import { Send, Mic, Loader2, Plus, Square } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface ChatInputBarProps {
@@ -10,6 +10,7 @@ interface ChatInputBarProps {
   busy: boolean;
   onAttachClick?: () => void;
   onVoiceClick?: () => void;
+  onStopClick?: () => void;
   placeholder?: string;
 }
 
@@ -20,7 +21,8 @@ export function ChatInputBar({
   busy,
   onAttachClick,
   onVoiceClick,
-  placeholder = "Ask LORD anything...",
+  onStopClick,
+  placeholder = "Ask LORD AI anything...",
 }: ChatInputBarProps) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const [focused, setFocused] = useState(false);
@@ -29,7 +31,7 @@ export function ChatInputBar({
     const ta = taRef.current;
     if (!ta) return;
     ta.style.height = "auto";
-    const newHeight = Math.min(ta.scrollHeight, 220);
+    const newHeight = Math.min(ta.scrollHeight, 180);
     ta.style.height = `${newHeight}px`;
   }, [value]);
 
@@ -44,70 +46,83 @@ export function ChatInputBar({
     <div className="w-full">
       <div className="relative mx-auto max-w-3xl">
         <motion.div
-          animate={focused ? { scale: 1.01 } : { scale: 1 }}
-          transition={{ duration: 0.2, ease: "easeOut" }}
-          className="relative rounded-full border transition-all duration-200"
-          style={{
-            background: "rgba(35,35,35,0.95)",
-            borderColor: focused ? "hsl(var(--primary))" : "rgba(255,255,255,0.08)",
-            boxShadow: focused
-              ? "0 0 0 2px hsl(var(--primary) / 0.3), 0 4px 24px rgba(0,0,0,0.2)"
-              : "0 4px 24px rgba(0,0,0,0.15)",
-            backdropFilter: "blur(24px)",
-          }}
+          animate={focused ? { scale: 1.005 } : { scale: 1 }}
+          transition={{ duration: 0.18, ease: "easeOut" }}
+          className={cn(
+            "relative rounded-3xl border transition-all duration-200 chat-glass-pill p-1.5",
+            focused
+              ? "border-sky-400/60 shadow-[0_0_24px_rgba(14,165,255,0.25)] ring-1 ring-sky-400/40"
+              : "border-sky-500/20 hover:border-sky-500/35",
+          )}
         >
-          <textarea
-            ref={taRef}
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            onKeyDown={handleKeyDown}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            placeholder={placeholder}
-            rows={1}
-            className="max-h-[220px] min-h-[72px] w-full resize-none rounded-full border-0 bg-transparent px-14 py-5 text-base text-white outline-none placeholder:text-muted-foreground"
-          />
-
-          <div className="absolute bottom-1/2 left-3 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full">
-            <button
-              type="button"
-              onClick={onAttachClick}
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-border/40 bg-background/50 text-muted-foreground transition-all hover:bg-primary/10 hover:text-primary"
-              aria-label="Attach file"
-            >
-              <Plus className="h-5 w-5" />
-            </button>
-          </div>
-
-          <div className="absolute bottom-1/2 right-3 flex -translate-y-1/2 items-center gap-2">
-            {onVoiceClick && (
-              <motion.button
+          <div className="flex items-end gap-2 px-2 py-1">
+            {onAttachClick && (
+              <button
                 type="button"
-                onClick={onVoiceClick}
-                className="flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground transition-all hover:bg-primary/10 hover:text-primary"
-                aria-label="Voice input"
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
+                onClick={onAttachClick}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-sky-500/20 bg-slate-900/60 text-sky-400 transition-all hover:bg-sky-500/15 hover:text-sky-200 active:scale-95"
+                aria-label="Attach file"
               >
-                <Mic className="h-5 w-5" />
-              </motion.button>
+                <Plus className="h-5 w-5" />
+              </button>
             )}
-            <motion.button
-              type="button"
-              onClick={onSubmit}
-              disabled={busy || !value.trim()}
-              className={cn(
-                "flex h-10 w-10 items-center justify-center rounded-full text-white transition-all",
-                busy || !value.trim()
-                  ? "cursor-not-allowed bg-white/10"
-                  : "bg-primary hover:scale-105",
+
+            <textarea
+              ref={taRef}
+              value={value}
+              onChange={(e) => onChange(e.target.value)}
+              onKeyDown={handleKeyDown}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              placeholder={placeholder}
+              rows={1}
+              className="max-h-[180px] min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-sm leading-relaxed text-white outline-none placeholder:text-slate-400"
+            />
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onVoiceClick && !busy && (
+                <motion.button
+                  type="button"
+                  onClick={onVoiceClick}
+                  className="flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-500/20 bg-slate-900/60 text-sky-400 transition-all hover:bg-sky-500/15 hover:text-sky-200"
+                  aria-label="Voice input"
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.95 }}
+                >
+                  <Mic className="h-5 w-5" />
+                </motion.button>
               )}
-              aria-label="Send message"
-              whileHover={{ scale: busy || !value.trim() ? 1 : 1.05 }}
-              whileTap={{ scale: busy || !value.trim() ? 1 : 0.95 }}
-            >
-              {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
-            </motion.button>
+
+              {busy ? (
+                <motion.button
+                  type="button"
+                  onClick={onStopClick ?? onSubmit}
+                  className="flex h-10 w-10 items-center justify-center rounded-2xl bg-red-500/80 text-white shadow-[0_0_15px_rgba(239,68,68,0.5)] transition-all hover:bg-red-600"
+                  aria-label="Stop generation"
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.95 }}
+                >
+                  <Square className="h-4 w-4 fill-current" />
+                </motion.button>
+              ) : (
+                <motion.button
+                  type="button"
+                  onClick={onSubmit}
+                  disabled={!value.trim()}
+                  className={cn(
+                    "flex h-10 w-10 items-center justify-center rounded-2xl text-white transition-all",
+                    !value.trim()
+                      ? "cursor-not-allowed bg-slate-800/60 text-slate-500"
+                      : "bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow-[0_0_18px_rgba(14,165,255,0.4)] hover:shadow-[0_0_24px_rgba(14,165,255,0.6)] active:scale-95",
+                  )}
+                  aria-label="Send message"
+                  whileHover={{ scale: !value.trim() ? 1 : 1.05 }}
+                  whileTap={{ scale: !value.trim() ? 1 : 0.95 }}
+                >
+                  <Send className="h-4 w-4" />
+                </motion.button>
+              )}
+            </div>
           </div>
         </motion.div>
       </div>

@@ -1,13 +1,5 @@
-// Gemini Live provider adapter.
-//
-// Optional native speech-to-speech provider. Disabled by default (zero-cost
-// first): isConfigured() returns false unless VOICE_ENABLE_GEMINI_LIVE=true
-// AND GEMINI_API_KEY is set on the server AND the provider is within its cost
-// limits. The Gemini Live bidirectional-streaming protocol and the API key
-// live entirely inside this adapter; the orchestrator never touches them.
-//
-// No paid usage is activated by this file. When not configured it is a safe
-// not-configured adapter that falls back to Fish Audio.
+// Placeholder for a future Gemini Live adapter. No connection or audio
+// transport is implemented, so this provider always reports unavailable.
 
 import type {
   ProviderHealth,
@@ -19,70 +11,51 @@ import type {
   VoiceSessionOptions,
 } from "./types";
 import { BaseVoiceProvider } from "./base";
-import { isProviderAvailable, recordProviderCost } from "./feature-flags";
+import { recordProviderCost } from "./feature-flags";
 
 export class GeminiLiveAdapter extends BaseVoiceProvider implements VoiceProviderAdapter {
   readonly kind: VoiceProviderKind = "gemini-live";
-  readonly name = "Google Gemini Live";
+  readonly name = "Google Gemini Live (coming soon)";
   readonly capabilities: VoiceProviderCapability = {
-    nativeSpeechToSpeech: true,
-    supportsInterruption: true,
-    supportsContinuousStreaming: true,
+    nativeSpeechToSpeech: false,
+    supportsInterruption: false,
+    supportsContinuousStreaming: false,
     freeTier: false, // Gemini Live is a paid metered API; free tier subject to Google quotas
   };
 
-  private connected = false;
-
   isConfigured(): boolean {
-    return isProviderAvailable("gemini-live");
+    return false;
   }
 
   async healthCheck(): Promise<ProviderHealth> {
     const started = Date.now();
-    if (!this.isConfigured()) {
-      return {
-        kind: this.kind,
-        status: "not-configured",
-        latencyMs: Date.now() - started,
-        reason: "Gemini Live is disabled or GEMINI_API_KEY is not set on the server.",
-      };
-    }
-    // A real implementation would open a lightweight Gemini Live session here
-    // to verify connectivity. Kept as a client-side latency probe until the
-    // provider is explicitly opted into.
     return {
       kind: this.kind,
-      status: "healthy",
+      status: "not-configured",
       latencyMs: Date.now() - started,
+      reason: "Gemini Live voice connections are not implemented yet.",
     };
   }
 
   async startSession(options: VoiceSessionOptions): Promise<void> {
     if (!this.isConfigured()) {
-      throw new Error(
-        "Gemini Live is not configured. Enable VOICE_ENABLE_GEMINI_LIVE and set GEMINI_API_KEY.",
-      );
+      throw new Error("Gemini Live is coming soon and cannot start a voice session yet.");
     }
     this.stopSession();
-    this.connected = true;
     this.setSession(options);
     this.status("listening");
   }
 
   async stopSession(): Promise<void> {
-    this.connected = false;
     super.stopSession();
     this.status("idle");
   }
 
   async sendText(_text: string): Promise<void> {
-    if (!this.connected) throw new Error("Gemini Live session is not active.");
-    // Native speech-to-speech: audio is streamed directly; text send is a
-    // fallback control path implemented inside the live protocol.
+    throw new Error("Gemini Live is coming soon and cannot process voice input yet.");
   }
 
   async interrupt(): Promise<void> {
-    this.connected = false;
     this.interruptEvent();
     this.status("idle");
   }

@@ -46,6 +46,7 @@ type AdapterMock = {
   sendText: ReturnType<typeof vi.fn>;
   interrupt: ReturnType<typeof vi.fn>;
   setVoiceId: ReturnType<typeof vi.fn>;
+  setVoiceRate: ReturnType<typeof vi.fn>;
   setVoiceOutput: ReturnType<typeof vi.fn>;
   onEvent: ReturnType<typeof vi.fn>;
   getSessionCostUsd: ReturnType<typeof vi.fn>;
@@ -75,6 +76,7 @@ function makeAdapter(
     sendText: vi.fn().mockResolvedValue(undefined),
     interrupt: vi.fn().mockResolvedValue(undefined),
     setVoiceId: vi.fn(),
+    setVoiceRate: vi.fn(),
     setVoiceOutput: vi.fn(),
     onEvent: vi.fn(),
     getSessionCostUsd: vi.fn(() => 0),
@@ -128,6 +130,17 @@ describe("VoiceOrchestrator", () => {
     const kind = await orchestrator.startSession(options, "gemini-live");
     expect(kind).toBe("fish-audio");
     expect(adapters["fish-audio"].startSession).toHaveBeenCalledOnce();
+  });
+
+  it("preserves session options when a selected provider fails and Fish Audio fallback starts", async () => {
+    const adapters = makeAdapters();
+    adapters["gemini-live"] = makeAdapter("gemini-live", {
+      startSession: vi.fn().mockRejectedValue(new Error("provider connection failed")),
+    }) as unknown as VoiceProviderAdapter;
+    const orchestrator = new VoiceOrchestrator({ adapters });
+
+    await expect(orchestrator.startSession(options, "gemini-live")).resolves.toBe("fish-audio");
+    expect(adapters["fish-audio"].startSession).toHaveBeenCalledWith(options);
   });
 
   it("throws when no provider is available", async () => {

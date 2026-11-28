@@ -93,6 +93,7 @@ describe("VoicePipeline", () => {
     mocks.authenticatedFetch.mockResolvedValue(new Response(new Blob(["audio"]), { status: 200 }));
     const voiceId = "9de091e13a954983acda089d1c3e83ec";
     const pipeline = new VoicePipeline("balanced", true, 1.15, voiceId);
+    pipeline.setVoiceRate(1.4);
 
     await (pipeline as unknown as { speak: (text: string) => Promise<boolean> }).speak(
       "Voice **selection** test! A + B = 50%.",
@@ -104,7 +105,7 @@ describe("VoicePipeline", () => {
     );
     expect(JSON.parse(mocks.authenticatedFetch.mock.calls[0][1].body)).toEqual({
       text: "Voice selection test. A plus B equals 50 percent.",
-      speed: 1.15,
+      speed: 1.4,
       voiceId,
     });
   });
@@ -302,6 +303,43 @@ describe("VoicePipeline", () => {
     expect(mocks.authenticatedFetch).toHaveBeenCalledTimes(2);
   });
 
+  it("shows a friendly provider error and retries the failed voice request without duplicating its message", async () => {
+    const { messageInsert } = setupDatabase();
+    const providerError = JSON.stringify({
+      success: false,
+      code: "AI_PROVIDER_UNAVAILABLE",
+      provider: "openrouter",
+      model: "cohere/north-mini-code:free",
+      message: "OpenRouter is temporarily unavailable.",
+      recoverable: true,
+      requestId: "request-123",
+    });
+    mocks.authenticatedFetch
+      .mockResolvedValueOnce(
+        new Response(`data: ${JSON.stringify({ type: "error", errorText: providerError })}\n\n`, {
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+      )
+      .mockImplementationOnce(async () => assistantStream());
+    const pipeline = new VoicePipeline("balanced", false);
+    const onError = vi.fn();
+    pipeline.onError = onError;
+
+    await pipeline.submitText("Original voice request");
+    expect(onError).toHaveBeenLastCalledWith(
+      "LORD couldn't get a response from the available models. Please retry your command.",
+    );
+    await pipeline.retryLast();
+
+    expect(pipeline.getMessages().filter((message) => message.role === "user")).toHaveLength(1);
+    expect(messageInsert.mock.calls.filter(([payload]) => payload.role === "user")).toHaveLength(1);
+    const requestBodies = mocks.authenticatedFetch.mock.calls.map(([, init]) =>
+      JSON.parse((init as RequestInit).body as string),
+    );
+    expect(requestBodies[0].messages).toEqual(requestBodies[1].messages);
+    expect(requestBodies[0].context).toEqual({ page: "LORD AI", responseStyle: "concise" });
+  });
+
   it("explains structured Supabase failures rather than hiding them as a generic voice error", async () => {
     mocks.from.mockImplementation((table: string) =>
       table === "conversations"
@@ -351,7 +389,10 @@ describe("VoicePipeline", () => {
       onend: (() => void) | null = null;
       onerror: ((event: { error?: string }) => void) | null = null;
     }
-    vi.stubGlobal("window", { webkitSpeechRecognition: FakeRecognition });
+    vi.stubGlobal("window", {
+      webkitSpeechRecognition: FakeRecognition,
+      navigator: { language: "hi-IN" },
+    });
     const pipeline = new VoicePipeline("balanced", false);
     const onError = vi.fn();
     pipeline.onError = onError;
@@ -359,6 +400,7 @@ describe("VoicePipeline", () => {
     expect(pipeline.startListening()).toBe(true);
     expect(pipeline.startListening()).toBe(false);
     const recognition = (pipeline as unknown as { recognition: FakeRecognition }).recognition;
+    expect(recognition.lang).toBe("hi-IN");
     recognition.onerror?.({ error: "network" });
     expect(onError).toHaveBeenLastCalledWith(expect.stringContaining("speech service"));
     pipeline.stop();

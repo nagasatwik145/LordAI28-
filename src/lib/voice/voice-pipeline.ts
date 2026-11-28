@@ -3,10 +3,12 @@ import { getApiBaseUrl } from "@/lib/api-config";
 import { supabase } from "@/integrations/supabase/client";
 import type { LordMode } from "@/lib/modes";
 import { normalizeSpeechText } from "./speech-text";
+import { getVoiceRecognitionLanguage } from "./recognition-language";
 import {
   getSpeechRecognitionConstructor,
   type SpeechRecognitionLike,
 } from "./webspeech-wake-engine";
+import { parseLordError } from "@/lib/lord-error";
 
 export type VoicePipelineStatus =
   | "requesting_permission"
@@ -112,6 +114,24 @@ function describeFailure(error: unknown, stage: VoiceFailureStage): string {
   if (stage === "chat_request" && /failed to fetch|networkerror/i.test(message)) {
     return "Could not reach LORD's chat service. Check your connection and try again.";
   }
+  if (stage === "response") {
+    const lordError = parseLordError(message);
+    if (lordError?.code === "AI_PROVIDER_UNAVAILABLE") {
+      return "LORD couldn't get a response from the available models. Please retry your command.";
+    }
+    if (lordError?.code === "AI_RATE_LIMITED") {
+      return "LORD is receiving too many requests right now. Please retry shortly.";
+    }
+    if (lordError?.code === "AI_TIMEOUT") {
+      return "LORD's response timed out. Please retry your command.";
+    }
+    if (lordError?.code === "AI_CREDITS_EXHAUSTED") {
+      return "LORD couldn't respond because the configured AI account has no available credits.";
+    }
+    if (lordError?.code === "AI_AUTH_ERROR" || lordError?.code === "AI_NOT_CONFIGURED") {
+      return "LORD's AI service needs attention. Please try again later.";
+    }
+  }
   if (stage === "conversation" || stage === "user_message" || stage === "assistant_message") {
     if (code === "42501")
       return "LORD could not save this conversation because database access was denied. Sign in again, then retry.";
@@ -119,7 +139,7 @@ function describeFailure(error: unknown, stage: VoiceFailureStage): string {
       return "This voice message was already saved. Retry the command to continue.";
     return `${stageText[stage]}${safeCode} Check your connection and retry.`;
   }
-  if (message && error instanceof Error) return message;
+  if (message && error instanceof Error && !message.trimStart().startsWith("{")) return message;
   return `${stageText[stage]}${safeCode} Retry your command.`;
 }
 
@@ -270,6 +290,11 @@ export class VoicePipeline {
     return this.voiceRate;
   }
 
+  setVoiceRate(rate: number) {
+    if (!Number.isFinite(rate)) return;
+    this.voiceRate = Math.min(2, Math.max(0.5, rate));
+  }
+
   constructor(
     mode: LordMode = "balanced",
     autoSpeak = true,
@@ -362,7 +387,7 @@ export class VoicePipeline {
 
     const recognition = new Recognition();
     logVoiceEvent("recognition_initialized", { browserApi: "Web Speech API" });
-    recognition.lang = "en-US";
+    recognition.lang = getVoiceRecognitionLanguage();
     recognition.continuous = false;
     recognition.interimResults = true;
     let finalHandled = false;
@@ -846,7 +871,12 @@ export class VoicePipeline {
         error && typeof error === "object" && "voiceStage" in error
           ? (error as { voiceStage?: VoiceFailureStage }).voiceStage
           : undefined;
-      const message = error instanceof Error ? error.message : describeFailure(error, failureStage);
+      const message =
+        markedStage === "response"
+          ? describeFailure(error, "response")
+          : error instanceof Error
+            ? error.message
+            : describeFailure(error, failureStage);
       const cause = error instanceof Error ? error.cause : error;
       const errorCode =
         cause && typeof cause === "object" && "code" in cause
@@ -875,12 +905,15 @@ export class VoicePipeline {
     const n = buffer.length;
     while (i < n) {
       const ch = buffer[i];
-      if (ch === "." || ch === "!" || ch === "?") {
+      const isSentenceEnd = ch === "." || ch === "!" || ch === "?";
+      const isClauseEnd =
+        (ch === "," || ch === ";" || ch === "—" || ch === "\n") && i - start >= 35;
+      if (isSentenceEnd || isClauseEnd) {
         // Avoid splitting on decimal numbers such as "3.14".
         const isDecimal =
           ch === "." && i > 0 && i + 1 < n && /\d/.test(buffer[i - 1]) && /\d/.test(buffer[i + 1]);
         if (!isDecimal) {
-          const end = i + 1;
+          const end = isSentenceEnd ? i + 1 : i;
           const sentence = buffer.slice(start, end).trim();
           if (sentence) sentences.push(sentence);
           let j = end;
@@ -921,9 +954,9 @@ export class VoicePipeline {
           if (!voiceClock.marks.has("tts_first_chunk_ready")) voiceMark("tts_first_chunk_ready");
           this.enqueueTtsSegment(sentence);
         }
-        if (this.partialSentence.length > 200) {
-          const splitAt = this.partialSentence.lastIndexOf(" ", 200);
-          const boundary = splitAt > 120 ? splitAt : 200;
+        if (this.partialSentence.length > 55) {
+          const splitAt = this.partialSentence.lastIndexOf(" ", 55);
+          const boundary = splitAt > 25 ? splitAt : 55;
           const forced = this.partialSentence.slice(0, boundary).trim();
           this.partialSentence = this.partialSentence.slice(boundary).trim();
           if (forced) {

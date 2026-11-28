@@ -42,6 +42,7 @@ type PipelineOverrides = Partial<{
   onConversationChange: VoicePipeline["onConversationChange"];
   setPageContext: VoicePipeline["setPageContext"];
   setVoiceId: VoicePipeline["setVoiceId"];
+  setVoiceRate: VoicePipeline["setVoiceRate"];
   setVoiceOutput: VoicePipeline["setVoiceOutput"];
   stop: VoicePipeline["stop"];
   startConversation: VoicePipeline["startConversation"];
@@ -60,6 +61,7 @@ function makePipeline(overrides: PipelineOverrides = {}): VoicePipeline {
   pipeline.onConversationChange = overrides.onConversationChange ?? (() => {});
   pipeline.setPageContext = overrides.setPageContext ?? (() => {});
   pipeline.setVoiceId = overrides.setVoiceId ?? (() => {});
+  pipeline.setVoiceRate = overrides.setVoiceRate ?? (() => {});
   pipeline.setVoiceOutput = overrides.setVoiceOutput ?? (() => {});
   pipeline.stop = overrides.stop ?? vi.fn();
   pipeline.startConversation = overrides.startConversation ?? vi.fn().mockResolvedValue(undefined);
@@ -144,6 +146,14 @@ describe("FishAudioAdapter", () => {
     adapter.setVoiceOutput(false);
     expect(setVoiceId).toHaveBeenCalledWith("other-voice");
     expect(setVoiceOutput).toHaveBeenCalledWith(false);
+  });
+
+  it("updates the active pipeline speech speed", async () => {
+    const setVoiceRate = vi.fn();
+    const adapter = new FishAudioAdapter(() => makePipeline({ setVoiceRate }));
+    await adapter.startSession(options);
+    adapter.setVoiceRate(1.4);
+    expect(setVoiceRate).toHaveBeenCalledWith(1.4);
   });
 
   it("getSessionCostUsd returns 0 for free-tier Fish Audio", async () => {

@@ -1,9 +1,7 @@
 // Voice provider feature flags and per-provider cost tracking.
 //
-// Zero-cost-first: the existing Fish Audio + OpenRouter pipeline is the
-// default and is always eligible. Gemini Live and OpenAI Realtime are
-// disabled unless explicitly opted into via flag + server API key. Cost
-// limits gracefully disable a provider when exceeded.
+// Fish Audio + OpenRouter is the only implemented provider. Gemini Live and
+// OpenAI Realtime remain unavailable until their connection transports exist.
 //
 // All reads are server-side (process.env). Nothing here exposes provider
 // credentials to the browser.
@@ -53,7 +51,8 @@ function parseNumber(value: string | undefined, fallback: number): number {
 function apiKeyPresent(kind: VoiceProviderKind): boolean {
   switch (kind) {
     case "fish-audio":
-      return Boolean(process.env.FISH_API_KEY?.trim());
+      // Fish Audio pipeline is the default zero-cost voice pipeline in client & server
+      return true;
     case "gemini-live":
       return Boolean(process.env.GEMINI_API_KEY?.trim());
     case "openai-realtime":
@@ -75,8 +74,7 @@ export function getVoiceFeatureFlags(): VoiceFeatureFlags {
     fallbackToFishAudio: parseBool(process.env.VOICE_FALLBACK_TO_FISH_AUDIO, true),
     costLimits: {
       "fish-audio": {
-        enabled:
-          parseBool(process.env.VOICE_FISH_AUDIO_ENABLED, true) && apiKeyPresent("fish-audio"),
+        enabled: parseBool(process.env.VOICE_FISH_AUDIO_ENABLED, true),
         maxDailyCostUsd: parseNumber(process.env.VOICE_FISH_AUDIO_MAX_DAILY_COST_USD, 5),
         maxRequestCostUsd: parseNumber(process.env.VOICE_FISH_AUDIO_MAX_REQUEST_COST_USD, 0.25),
       },
@@ -97,8 +95,10 @@ export function getVoiceFeatureFlags(): VoiceFeatureFlags {
   };
 }
 
-/** Provider availability: flag enabled AND credentials present AND within cost. */
+/** Provider availability: implemented provider, enabled flag, and cost budget. */
 export function isProviderAvailable(kind: VoiceProviderKind): boolean {
+  // Native providers are placeholders until their realtime transports exist.
+  if (kind !== "fish-audio") return false;
   const flags = getVoiceFeatureFlags();
   const limit = flags.costLimits[kind];
   if (!limit.enabled) return false;

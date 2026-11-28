@@ -2,6 +2,7 @@ import { useRef, useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { Mic } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { getVoiceRecognitionLanguage } from "@/lib/voice/recognition-language";
 
 interface SpeechRecognitionLike {
   lang: string;
@@ -53,7 +54,7 @@ export function VoiceRecorder({
       return;
     }
     const rec = new Ctor();
-    rec.lang = "en-US";
+    rec.lang = getVoiceRecognitionLanguage();
     rec.continuous = true;
     rec.interimResults = true;
     rec.onresult = (event) => {

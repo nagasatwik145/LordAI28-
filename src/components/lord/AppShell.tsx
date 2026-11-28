@@ -130,138 +130,183 @@ export function AppShell({ children }: { children: ReactNode }) {
     navigate({ to: "/", replace: true });
   };
 
-  return (
-    <div className="relative min-h-screen w-full overflow-x-hidden">
-      <ParticleField />
-      <div className="pointer-events-none fixed inset-0 -z-10 bg-grid opacity-[0.07]" />
+  const isChatRoute = path === "/chat" || path.startsWith("/chat");
 
-      {/* Top status bar */}
-      <header className="mobile-safe-top sticky top-0 z-40 border-b border-border/60 bg-background/90 backdrop-blur-xl">
-        <div className="flex items-center justify-between gap-3 px-4 py-3 sm:gap-4 sm:px-6 md:px-8">
-          <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+  return (
+    <div className="relative min-h-screen w-full overflow-x-hidden bg-background">
+      <ParticleField />
+      <div className="pointer-events-none fixed inset-0 -z-10 bg-grid opacity-[0.05]" />
+
+      {/* Top mobile-safe header */}
+      <header className="mobile-safe-top sticky top-0 z-40 border-b border-sky-500/15 bg-background/85 backdrop-blur-xl">
+        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 sm:gap-4 sm:px-6 md:px-8">
+          <div className="flex min-w-0 items-center gap-3">
             <button
               onClick={() => setDrawerOpen(true)}
-              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-border bg-card/70 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-sky-500/20 bg-slate-900/60 text-sky-400 transition-colors hover:bg-sky-500/10 hover:text-sky-300 md:hidden active:scale-95"
               aria-label="Open navigation"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <Link to="/" className="flex min-w-0 items-center gap-3">
+            <Link to="/" className="flex min-w-0 items-center gap-2.5">
               <motion.img
                 src="/lord-icon.png"
-                alt=""
-                className="h-9 w-9 shrink-0 rounded-full object-contain shadow-[0_0_18px_rgba(14,165,255,0.55)]"
-                initial={reduceMotion ? false : { opacity: 0, scale: 0.94, rotate: -4 }}
-                animate={{ opacity: 1, scale: 1, rotate: 0 }}
-                whileHover={reduceMotion ? undefined : { rotate: 4, scale: 1.03 }}
-                whileTap={reduceMotion ? undefined : { scale: 0.97 }}
-                transition={{ duration: 0.28, ease: "easeOut" }}
-                style={{ transformOrigin: "center" }}
+                alt="LORD AI"
+                className="h-8 w-8 shrink-0 rounded-full object-contain shadow-[0_0_16px_rgba(14,165,255,0.6)]"
+                initial={reduceMotion ? false : { opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+                whileTap={reduceMotion ? undefined : { scale: 0.95 }}
+                transition={{ duration: 0.2 }}
               />
               <div className="min-w-0 leading-tight">
-                <div className="truncate font-display text-lg font-bold tracking-[0.18em] text-white">
+                <div className="truncate font-display text-base font-bold tracking-[0.16em] text-white">
                   LORD
                 </div>
-                <div className="text-[10px] uppercase tracking-[0.42em] text-primary/90">AI</div>
+                <div className="text-[9px] font-semibold uppercase tracking-[0.38em] text-sky-400">
+                  AI
+                </div>
               </div>
             </Link>
           </div>
 
-          <AppCommandPalette />
-          {user ? <UserMenu user={user} onSignOut={signOut} /> : <SignInButton />}
+          <div className="flex items-center gap-2">
+            <AppCommandPalette />
+            {user ? <UserMenu user={user} onSignOut={signOut} /> : <SignInButton />}
+          </div>
         </div>
       </header>
 
       <NavigationDock />
 
-      <main className="mobile-app-main px-4 pb-28 pt-4 sm:px-6 md:px-8 md:pb-10 md:pl-24">
+      <main
+        className={cn(
+          "w-full",
+          isChatRoute
+            ? "h-[calc(100dvh-57px)] overflow-hidden"
+            : "mobile-app-main px-4 pb-28 pt-4 sm:px-6 md:px-8 md:pb-10 md:pl-24",
+        )}
+      >
         <motion.div
           key={path}
-          initial={reduceMotion ? false : { opacity: 0, y: 12 }}
+          className={cn("w-full", isChatRoute && "h-full")}
+          initial={reduceMotion ? false : { opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: reduceMotion ? 0 : 0.3, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: reduceMotion ? 0 : 0.2, ease: "easeOut" }}
         >
           {children}
         </motion.div>
       </main>
 
+      {/* Mobile drawer */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true">
-          <button
-            className="absolute inset-0 bg-background/70 backdrop-blur-sm"
+          <motion.button
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="absolute inset-0 bg-black/75 backdrop-blur-md"
             onClick={() => setDrawerOpen(false)}
             aria-label="Close navigation overlay"
           />
-          <aside className="mobile-safe-top mobile-safe-bottom hud-panel absolute bottom-0 left-0 top-0 flex w-[min(86vw,22rem)] flex-col gap-4 overflow-y-auto rounded-r-2xl border-l-0 border-t-0 p-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="font-display text-lg font-bold gradient-text">LORD</div>
-                <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-                  Mobile command
+          <motion.aside
+            initial={{ x: "-100%" }}
+            animate={{ x: 0 }}
+            transition={{ type: "spring", damping: 25, stiffness: 260 }}
+            className="mobile-safe-top mobile-safe-bottom absolute bottom-0 left-0 top-0 flex w-[min(88vw,22rem)] flex-col gap-4 overflow-y-auto border-r border-sky-500/20 bg-slate-950/95 p-4 backdrop-blur-2xl shadow-[0_0_40px_rgba(0,0,0,0.8)]"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-white/10">
+              <div className="flex items-center gap-2.5">
+                <img src="/lord-icon.png" alt="" className="h-7 w-7 rounded-full shadow-[0_0_12px_rgba(14,165,255,0.5)]" />
+                <div>
+                  <div className="font-display text-base font-bold text-white tracking-widest">LORD AI</div>
+                  <div className="font-mono text-[9px] uppercase tracking-widest text-sky-400/80">
+                    Mobile Control
+                  </div>
                 </div>
               </div>
               <button
                 onClick={() => setDrawerOpen(false)}
-                className="grid h-10 w-10 place-items-center rounded-md border border-border/60 text-muted-foreground"
+                className="grid h-9 w-9 place-items-center rounded-xl border border-white/10 bg-white/5 text-muted-foreground transition hover:text-white"
                 aria-label="Close navigation"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
+
             <HealthHud compact />
-            <ul className="grid gap-2">
-              {visibleSecondaryNavigation.map(({ to, label, icon: Icon }) => {
-                const active = to === "/" ? path === "/" : path.startsWith(to);
-                return (
-                  <li key={to}>
-                    <Link
-                      to={to}
-                      onClick={() => setDrawerOpen(false)}
-                      className={cn(
-                        "flex min-h-12 items-center gap-3 rounded-xl px-3 text-sm transition-colors duration-200",
-                        active
-                          ? "bg-primary/12 text-primary"
-                          : "text-muted-foreground hover:bg-primary/10 hover:text-primary",
-                      )}
-                    >
-                      <Icon className="h-5 w-5 shrink-0" />
-                      <span>{label}</span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </aside>
+
+            <div className="flex-1 overflow-y-auto space-y-1 py-1">
+              <div className="px-2 py-1.5 text-[10px] font-mono uppercase tracking-widest text-sky-400/70">
+                Navigation & Features
+              </div>
+              <ul className="grid gap-1">
+                {visibleSecondaryNavigation.map(({ to, label, icon: Icon }) => {
+                  const active = to === "/" ? path === "/" : path.startsWith(to);
+                  return (
+                    <li key={to}>
+                      <Link
+                        to={to}
+                        onClick={() => setDrawerOpen(false)}
+                        className={cn(
+                          "flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-all duration-150",
+                          active
+                            ? "bg-sky-500/15 text-sky-300 border border-sky-500/30 shadow-[0_0_15px_rgba(14,165,255,0.15)]"
+                            : "text-slate-300 hover:bg-white/5 hover:text-white",
+                        )}
+                      >
+                        <Icon className={cn("h-4 w-4 shrink-0", active ? "text-sky-400" : "text-slate-400")} />
+                        <span className="truncate">{label}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+
+            {user && (
+              <div className="pt-2 border-t border-white/10 flex items-center justify-between text-xs text-slate-400">
+                <span className="truncate font-mono text-[11px]">{user.email}</span>
+                <button
+                  onClick={signOut}
+                  className="flex items-center gap-1.5 text-xs text-red-400 hover:text-red-300"
+                >
+                  <LogOut className="h-3.5 w-3.5" /> Sign out
+                </button>
+              </div>
+            )}
+          </motion.aside>
         </div>
       )}
 
-      {/* Bottom nav (mobile) */}
-      <nav className="mobile-safe-bottom fixed bottom-0 left-0 right-0 z-40 px-2 pb-2 md:hidden">
-        <ul
-          className="glass-panel grid gap-1.5 p-2"
-          style={{ gridTemplateColumns: `repeat(${PRIMARY_NAVIGATION.length}, minmax(0, 1fr))` }}
-        >
-          {PRIMARY_NAVIGATION.map(({ to, label, icon: Icon }) => {
-            const active = to === "/" ? path === "/" : path.startsWith(to);
-            return (
-              <li key={to} className="min-w-0">
-                <Link
-                  to={to}
-                  className={cn(
-                    "flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10px] transition-colors duration-200",
-                    active
-                      ? "bg-primary/12 text-primary"
-                      : "text-muted-foreground hover:bg-white/5 hover:text-foreground",
-                  )}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span className="truncate uppercase tracking-wider">{label}</span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </nav>
+      {/* Bottom nav bar (mobile) - hidden on chat page to allow floating chat input pill */}
+      {!isChatRoute && (
+        <nav className="mobile-safe-bottom fixed bottom-0 left-0 right-0 z-40 px-3 pb-2.5 md:hidden">
+          <ul
+            className="chat-glass-pill grid gap-1 p-1.5 rounded-2xl"
+            style={{ gridTemplateColumns: `repeat(${PRIMARY_NAVIGATION.length}, minmax(0, 1fr))` }}
+          >
+            {PRIMARY_NAVIGATION.map(({ to, label, icon: Icon }) => {
+              const active = to === "/" ? path === "/" : path.startsWith(to);
+              return (
+                <li key={to} className="min-w-0">
+                  <Link
+                    to={to}
+                    className={cn(
+                      "flex min-h-11 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1 text-[10px] font-medium transition-all duration-150",
+                      active
+                        ? "bg-sky-500/20 text-sky-300 shadow-[0_0_12px_rgba(14,165,255,0.2)]"
+                        : "text-slate-400 hover:bg-white/5 hover:text-slate-200",
+                    )}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate uppercase tracking-wider">{label}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+      )}
     </div>
   );
 }

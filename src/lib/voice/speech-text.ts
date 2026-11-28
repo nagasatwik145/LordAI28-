@@ -104,6 +104,12 @@ export function normalizeSpeechText(input: string): string {
 
   let text = input.normalize("NFKC").replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, "");
 
+  // Strip out Sources / References / Citations sections entirely so the voice never reads citations or links out loud
+  text = text.replace(/(\n\s*#{1,6}\s*(?:sources|references|citations|source)|sources:|references:|citations:)\b[\s\S]*/gi, "");
+
+  // Strip out bracketed citations like [1], [2], etc.
+  text = text.replace(/\[\d+\]/g, "");
+
   // Turn machine-formatted JSON into key/value phrases instead of reading its punctuation.
   text = text.replace(/```\s*(?:json|jsonc)\s*\n?([\s\S]*?)```/gi, (block, json: string) => {
     try {

@@ -67,10 +67,12 @@ import {
 import { IMAGE_MODEL_REGISTRY, DEFAULT_IMAGE_MODEL_ID } from "@/lib/ai/image";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { toast } from "sonner";
-import { Switch } from "@/components/ui/switch";
 import { useWakeWord } from "@/components/lord/WakeWordProvider";
-import { getVoiceMicrophonePermission } from "@/lib/voice/microphone";
 import { FISH_VOICES, LORD_DEFAULT_VOICE_ID } from "@/lib/voice/fish-voice-catalog";
+import {
+  VOICE_RECOGNITION_LANGUAGES,
+  VOICE_RECOGNITION_LANGUAGE_KEY,
+} from "@/lib/voice/recognition-language";
 
 export const Route = createFileRoute("/_authenticated/settings")({
   head: () => ({ meta: [{ title: "LORD — Settings" }] }),
@@ -222,17 +224,6 @@ function SettingsToggle({
   );
 }
 
-function describeWakeWordStatus(wake: ReturnType<typeof useWakeWord>): string {
-  if (!wake.wakeWordAvailable) return "Unavailable: local wake-word model not installed";
-  if (wake.state === "wake_listening") return "Listening while app is open";
-  if (wake.state === "paused") return "Paused";
-  if (wake.state === "error") return "Error";
-  if (wake.state === "disabled") {
-    return wake.supported ? "Off" : "Speech recognition unavailable";
-  }
-  return wake.state.replaceAll("_", " ");
-}
-
 function SettingsPage() {
   const fetchSettings = useServerFn(getUserSettings);
   const saveSettings = useServerFn(updateUserSettings);
@@ -277,7 +268,9 @@ function SettingsPage() {
   const [voiceId, setVoiceId] = useState<string>(LORD_DEFAULT_VOICE_ID);
   const [loadingPreviewVoiceId, setLoadingPreviewVoiceId] = useState<string | null>(null);
   const [playingPreviewVoiceId, setPlayingPreviewVoiceId] = useState<string | null>(null);
-  const [previewError, setPreviewError] = useState<{ voiceId: string; message: string } | null>(null);
+  const [previewError, setPreviewError] = useState<{ voiceId: string; message: string } | null>(
+    null,
+  );
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewUrlRef = useRef<string | null>(null);
   const previewRequestIdRef = useRef(0);
@@ -285,26 +278,20 @@ function SettingsPage() {
   const [theme, setTheme] = useState("dark");
   const [imgDefaults, setImgDefaults] = useState(getImageGenDefaults());
   const wake = useWakeWord();
-  const [microphonePermission, setMicrophonePermission] = useState("unknown");
-  const [wakeTestMessage, setWakeTestMessage] = useState("");
+  const [voicePreferenceError, setVoicePreferenceError] = useState("");
+  const [voicePreferenceSaved, setVoicePreferenceSaved] = useState(false);
+  const [savingVoicePreferences, setSavingVoicePreferences] = useState(false);
+  const [recognitionLanguage, setRecognitionLanguage] = useState("system");
 
   useEffect(() => {
-    let active = true;
-    void getVoiceMicrophonePermission().then((permission) => {
-      if (active) setMicrophonePermission(permission);
-    });
-    return () => {
-      active = false;
-    };
-  }, [wake.state]);
-
-  useEffect(() => {
-    if (wake.state === "activated") {
-      setWakeTestMessage("Wake phrase detected. Continue speaking your request.");
-    } else if (wake.state === "error") {
-      setWakeTestMessage(wake.errorMessage);
+    try {
+      setRecognitionLanguage(
+        window.localStorage.getItem(VOICE_RECOGNITION_LANGUAGE_KEY) ?? "system",
+      );
+    } catch {
+      setRecognitionLanguage("system");
     }
-  }, [wake.errorMessage, wake.state]);
+  }, []);
 
   useEffect(() => {
     if (!data || typeof data === "string") return;
@@ -413,6 +400,23 @@ function SettingsPage() {
     );
     return FISH_VOICES.map((voice) => byId.get(voice.id) ?? { ...voice });
   }, [voiceCatalog?.voices]);
+
+  const saveVoicePreferenceChanges = async () => {
+    setSavingVoicePreferences(true);
+    setVoicePreferenceError("");
+    setVoicePreferenceSaved(false);
+    try {
+      await wake.saveVoicePreferences({ auto_speak: autoSpeak, voice_rate: voiceRate });
+      setVoicePreferenceSaved(true);
+      toast.success("Speech preferences saved");
+    } catch (error) {
+      setVoicePreferenceError(
+        error instanceof Error ? error.message : "Could not save speech preferences.",
+      );
+    } finally {
+      setSavingVoicePreferences(false);
+    }
+  };
 
   const stopPreview = useCallback(() => {
     cleanupPreview();
@@ -636,6 +640,105 @@ function SettingsPage() {
                     </p>
                   </div>
                 </div>
+                <div className="relative mt-5 rounded-xl border border-border/50 bg-background/25 p-4">
+                  <h3 className="font-medium text-foreground">Speech preferences</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    These preferences sync to your account and apply in Voice and spoken tutor
+                    replies.
+                  </p>
+                  <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                    <SettingsToggle
+                      icon={autoSpeak ? Volume2 : Square}
+                      label="Speak replies automatically"
+                      description={
+                        wake.voiceOutputSupported
+                          ? "Play generated audio when a reply is ready"
+                          : "Saved for supported devices; audio playback is unavailable here"
+                      }
+                      checked={autoSpeak}
+                      onChange={(value) => {
+                        setAutoSpeak(value);
+                        setVoicePreferenceSaved(false);
+                      }}
+                    />
+                    <label className="block text-sm">
+                      <span className="flex items-center justify-between gap-3">
+                        <span>Speech speed</span>
+                        <output className="font-mono text-xs text-muted-foreground">
+                          {voiceRate.toFixed(2)}×
+                        </output>
+                      </span>
+                      <input
+                        type="range"
+                        min="0.5"
+                        max="2"
+                        step="0.05"
+                        value={voiceRate}
+                        onChange={(event) => {
+                          setVoiceRate(Number(event.target.value));
+                          setVoicePreferenceSaved(false);
+                        }}
+                        aria-label="Speech speed"
+                        className="mt-3 w-full accent-primary"
+                      />
+                      <span className="mt-1 flex justify-between text-[10px] text-muted-foreground">
+                        <span>Slower</span>
+                        <span>Faster</span>
+                      </span>
+                    </label>
+                    <label className="block text-sm sm:col-span-2">
+                      <span className="block">Speech recognition language</span>
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        Used by Tap to Talk and the chat microphone. The browser speech service may
+                        support different languages on different devices.
+                      </span>
+                      <select
+                        value={recognitionLanguage}
+                        onChange={(event) => {
+                          setRecognitionLanguage(event.target.value);
+                          try {
+                            window.localStorage.setItem(
+                              VOICE_RECOGNITION_LANGUAGE_KEY,
+                              event.target.value,
+                            );
+                          } catch {
+                            toast.error("Could not save the language on this device");
+                          }
+                        }}
+                        className="mt-2 min-h-10 w-full rounded-lg border border-border/60 bg-background/70 px-3 text-sm sm:max-w-sm"
+                      >
+                        {VOICE_RECOGNITION_LANGUAGES.map((language) => (
+                          <option key={language.value} value={language.value}>
+                            {language.label}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="mt-1 block text-[10px] text-muted-foreground">
+                        Language choice is stored on this device.
+                      </span>
+                    </label>
+                  </div>
+                  <div className="mt-4 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void saveVoicePreferenceChanges()}
+                      disabled={savingVoicePreferences || isLoading}
+                      className="min-h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+                    >
+                      {savingVoicePreferences ? "Saving…" : "Save speech preferences"}
+                    </button>
+                    {voicePreferenceSaved && (
+                      <span role="status" className="text-xs text-emerald-300">
+                        Preferences saved to your account.
+                      </span>
+                    )}
+                    {voicePreferenceError && (
+                      <span role="alert" className="text-xs text-destructive">
+                        {voicePreferenceError}
+                      </span>
+                    )}
+                  </div>
+                </div>
                 <div className="relative mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   {voiceOptions.map((voice) => {
                     const selected = voice.id === voiceId;
@@ -790,92 +893,24 @@ function SettingsPage() {
             <motion.section variants={itemVariants}>
               <div className="hud-panel relative overflow-hidden rounded-xl p-5 sm:p-6">
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-cyan-300/[0.07] via-transparent to-transparent" />
-                <div className="relative flex flex-wrap items-start justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <h2 className="font-display text-lg font-semibold text-foreground">
-                      Hey Lord Voice Activation
-                    </h2>
-                    <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-                      A custom local “Hey Lord” detector is not bundled yet. The browser speech
-                      recognizer is no longer used for wake detection. Tap to Talk remains available
-                      on the Voice Assistant screen; wake listening requires a license-cleared model
-                      and native Android integration.
-                    </p>
-                  </div>
-                  <Switch
-                    checked={wake.wakeWordAvailable && wake.enabled}
-                    onCheckedChange={(checked) => {
-                      setWakeTestMessage("");
-                      if (checked) void wake.enable();
-                      else wake.stop();
-                    }}
-                    disabled={!wake.wakeWordAvailable}
-                    aria-label="Enable Hey Lord Voice Activation"
-                  />
-                </div>
-
-                <div className="relative mt-4 rounded-xl border border-border/50 bg-background/30 p-3 text-xs">
-                  <p>
-                    <span className="font-semibold text-foreground">Microphone (Tap to Talk):</span>{" "}
-                    <span className="capitalize text-muted-foreground">
-                      {wake.state === "requesting_permission"
-                        ? "requesting permission"
-                        : microphonePermission}
-                    </span>
+                <div className="relative">
+                  <h2 className="font-display text-lg font-semibold text-foreground">
+                    Wake-word activation
+                  </h2>
+                  <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+                    Wake-word detection is currently unavailable because LORD does not include a
+                    supported local wake model. Microphone access starts only when you choose Tap to
+                    Talk.
                   </p>
-                  <p className="mt-1">
-                    <span className="font-semibold text-foreground">Status:</span>{" "}
-                    <span className="text-muted-foreground">{describeWakeWordStatus(wake)}</span>
-                  </p>
-                  <p className="mt-2 leading-relaxed text-muted-foreground">
-                    No microphone is held open for wake detection. Android background listening is
-                    not implemented. A future service would need an explicitly started microphone
-                    foreground service with a persistent notification, and still use a notification
-                    tap if Android blocks opening the activity.
-                  </p>
-                </div>
-
-                {(wakeTestMessage || wake.errorMessage) && (
-                  <p
-                    className="relative mt-3 text-sm text-cyan-100"
-                    role="status"
-                    aria-live="polite"
+                  <Link
+                    to="/voice"
+                    className="mt-4 inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    {wakeTestMessage || wake.errorMessage}
-                  </p>
-                )}
-
-                <div className="relative mt-4 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setWakeTestMessage("The local “Hey Lord” model is not installed.")
-                    }
-                    disabled={!wake.wakeWordAvailable || wake.state === "requesting_permission"}
-                    title={
-                      wake.wakeWordAvailable
-                        ? "Test the local wake-word model"
-                        : "Requires the missing local wake-word model"
-                    }
-                    className="inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {wake.wakeWordAvailable
-                      ? "Test “Hey Lord”"
-                      : "Test unavailable (model missing)"}
-                  </button>
-                  {wake.enabled && (
-                    <button
-                      type="button"
-                      onClick={wake.stop}
-                      className="inline-flex min-h-11 items-center justify-center rounded-full border border-border/70 px-4 text-sm text-foreground transition hover:border-primary/40 hover:bg-primary/5"
-                    >
-                      Stop listening
-                    </button>
-                  )}
+                    Open Tap to Talk
+                  </Link>
                 </div>
               </div>
             </motion.section>
-
             {/* AI Personalization */}
             <CollapsibleCard
               storageKey="lord.settings.personalization"

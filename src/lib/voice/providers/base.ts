@@ -63,6 +63,10 @@ export abstract class BaseVoiceProvider implements VoiceProviderAdapter {
     // No-op by default.
   }
 
+  setVoiceRate(_voiceRate: number): void {
+    // No-op by default.
+  }
+
   setVoiceOutput(_enabled: boolean): void {
     // No-op by default.
   }

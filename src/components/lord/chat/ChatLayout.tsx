@@ -9,13 +9,15 @@ interface ChatLayoutProps {
 
 export function ChatLayout({ sidebar, children, className }: ChatLayoutProps) {
   return (
-    <div className="flex h-full w-full">
+    <div className="relative flex h-full w-full overflow-hidden bg-background">
       {sidebar && (
-        <aside className="hidden w-72 flex-shrink-0 overflow-hidden rounded-r-3xl lg:block">
+        <aside className="hidden w-80 flex-shrink-0 overflow-hidden border-r border-sky-500/15 bg-slate-950/80 backdrop-blur-xl lg:block">
           {sidebar}
         </aside>
       )}
-      <main className={cn("flex w-full flex-1 flex-col", className)}>{children}</main>
+      <main className={cn("relative flex h-full w-full flex-1 flex-col overflow-hidden", className)}>
+        {children}
+      </main>
     </div>
   );
 }

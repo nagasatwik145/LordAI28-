@@ -93,6 +93,7 @@ export interface VoiceProviderAdapter {
   sendText(text: string): Promise<void>;
   interrupt(): Promise<void>;
   setVoiceId(voiceId: string | null): void;
+  setVoiceRate(voiceRate: number): void;
   setVoiceOutput(enabled: boolean): void;
   onEvent(handler: (event: VoiceProviderEvent) => void): void;
   getSessionCostUsd(): number;
