@@ -5,6 +5,15 @@ import { describe, expect, it } from "vitest";
 const migrationsDirectory = resolve(process.cwd(), "supabase/migrations");
 
 describe("production Supabase migrations", () => {
+  it("raises the default voice rate while preserving customized rates", () => {
+    const migration = readFileSync(
+      resolve(migrationsDirectory, "20261128000000_voice_rate_default.sql"),
+      "utf8",
+    );
+    expect(migration).toMatch(/voice_rate SET DEFAULT 1\.15/i);
+    expect(migration).toMatch(/WHERE voice_rate = 1\.0/i);
+  });
+
   it("keeps LORD feature migration versions unique", () => {
     const featureMigrations = [
       "20261025040000_personal_tutor.sql",

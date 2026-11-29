@@ -40,11 +40,12 @@ import {
   detectVoicePlaybackCapabilities,
   supportsVoicePlayback,
 } from "@/lib/voice/playback-capability";
-import { resolveAccountVoicePreferences } from "@/lib/voice/preferences";
+import { DEFAULT_VOICE_RATE, resolveAccountVoicePreferences } from "@/lib/voice/preferences";
 
 export type VoiceAssistantState =
   | "disabled"
   | "requesting_permission"
+  | "restarting"
   | "wake_listening"
   | "activated"
   | "command_listening"
@@ -105,6 +106,7 @@ function asLegacyStatus(state: VoiceAssistantState, supported: boolean): LegacyW
       return "thinking";
     case "wake_listening":
     case "command_listening":
+    case "restarting":
       return "listening";
     case "activated":
       return "heard";
@@ -144,7 +146,7 @@ export function WakeWordProvider({
   children,
   mode = "balanced",
   autoSpeak = true,
-  voiceRate = 1,
+  voiceRate = DEFAULT_VOICE_RATE,
   voiceId = null,
 }: {
   children: ReactNode;
@@ -379,14 +381,15 @@ export function WakeWordProvider({
     if (permissionInFlightRef.current) return;
     permissionInFlightRef.current = true;
     const requestId = ++permissionRequestRef.current;
-    void getVoiceMicrophonePermission().then((permission) => {
-      console.info(
-        JSON.stringify({ event: "voice_microphone_permission_state", state: permission }),
-      );
-    });
     if (!enabledRef.current) updateState("requesting_permission");
     try {
-      if (!enabledRef.current) await requestVoiceMicrophonePermission();
+      if (!enabledRef.current) {
+        const permission = await getVoiceMicrophonePermission();
+        console.info(
+          JSON.stringify({ event: "voice_microphone_permission_state", state: permission }),
+        );
+        if (permission !== "granted") await requestVoiceMicrophonePermission();
+      }
       console.info(JSON.stringify({ event: "voice_microphone_permission_result", granted: true }));
       if (requestId !== permissionRequestRef.current) return;
       enabledRef.current = true;
@@ -639,6 +642,7 @@ export function WakeWordProvider({
         document.visibilityState === "hidden" &&
         [
           "requesting_permission",
+          "restarting",
           "wake_listening",
           "activated",
           "command_listening",
@@ -703,6 +707,7 @@ export function WakeWordProvider({
         !isActive &&
         [
           "requesting_permission",
+          "restarting",
           "wake_listening",
           "activated",
           "command_listening",

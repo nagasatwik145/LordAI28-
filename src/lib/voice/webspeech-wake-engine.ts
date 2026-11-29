@@ -13,6 +13,10 @@ export interface SpeechRecognitionLike {
   stop: () => void;
   abort: () => void;
   onstart?: (() => void) | null;
+  onaudiostart?: (() => void) | null;
+  onspeechstart?: (() => void) | null;
+  onspeechend?: (() => void) | null;
+  onaudioend?: (() => void) | null;
   onresult: ((event: { results: ArrayLike<SpeechResultLike> }) => void) | null;
   onend: (() => void) | null;
   onerror: ((event: { error?: string }) => void) | null;

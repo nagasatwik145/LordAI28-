@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OpenRouterError } from "./errors";
+import { LORD_SYSTEM_PROMPT } from "@/config/lord-config";
 
 const mocks = vi.hoisted(() => ({
   streamChat: vi.fn(),
@@ -83,7 +84,10 @@ describe("streamChat", () => {
       .mockImplementationOnce(() => tokens("Fallback response."));
 
     const response = streamChat(
-      [{ role: "system", content: "Voice responses should be concise." }, { role: "user", content: "Help me" }],
+      [
+        { role: "system", content: LORD_SYSTEM_PROMPT },
+        { role: "user", content: "Help me" },
+      ],
       undefined,
       ["google/gemma-4-31b-it:free", "openai/gpt-oss-20b:free"],
       "00000000-0000-4000-8000-000000000008",
@@ -96,7 +100,18 @@ describe("streamChat", () => {
       "google/gemma-4-31b-it:free",
       "openai/gpt-oss-20b:free",
     ]);
-    expect(mocks.streamChat.mock.calls[1][0]).toEqual(mocks.streamChat.mock.calls[0][0]);
+    const firstAttemptSystem = mocks.streamChat.mock.calls[0][0].find(
+      (message: { role: string }) => message.role === "system",
+    );
+    const fallbackSystem = mocks.streamChat.mock.calls[1][0].find(
+      (message: { role: string }) => message.role === "system",
+    );
+    expect(firstAttemptSystem.content).toContain("You are LORD");
+    expect(fallbackSystem.content).toContain("You are LORD");
+    expect(firstAttemptSystem.content).toContain("Serving provider: OpenRouter");
+    expect(fallbackSystem.content).toContain("Serving provider: OpenRouter");
+    expect(firstAttemptSystem.content).toContain('"google/gemma-4-31b-it:free"');
+    expect(fallbackSystem.content).toContain('"openai/gpt-oss-20b:free"');
     expect(mocks.streamChat.mock.calls[1][3]).toBe(700);
   });
 

@@ -2,16 +2,23 @@ import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { getApiBaseUrl } from "@/lib/api-config";
 import { supabase } from "@/integrations/supabase/client";
 import type { LordMode } from "@/lib/modes";
-import { normalizeSpeechText } from "./speech-text";
+import {
+  findSafeSpeechChunkBoundary,
+  findSpeechSourceSectionStart,
+  normalizeSpeechText,
+  shouldReadSourcesAloud,
+} from "./speech-text";
 import { getVoiceRecognitionLanguage } from "./recognition-language";
 import {
   getSpeechRecognitionConstructor,
   type SpeechRecognitionLike,
 } from "./webspeech-wake-engine";
 import { parseLordError } from "@/lib/lord-error";
+import { DEFAULT_VOICE_RATE } from "./preferences";
 
 export type VoicePipelineStatus =
   | "requesting_permission"
+  | "restarting"
   | "command_listening"
   | "processing"
   | "speaking"
@@ -147,6 +154,17 @@ function logVoiceEvent(event: string, details: Record<string, unknown> = {}) {
   console.info(JSON.stringify({ event: `voice_${event}`, ...details }));
 }
 
+function logRecognitionDiagnostic(event: string, details: Record<string, unknown> = {}) {
+  if (!import.meta.env.DEV) return;
+  console.info(
+    JSON.stringify({
+      event: `voice_recognition_${event}`,
+      timestamp: new Date().toISOString(),
+      ...details,
+    }),
+  );
+}
+
 const voiceClock = {
   start: Date.now(),
   marks: new Map<string, number>(),
@@ -227,6 +245,8 @@ export class VoicePipeline {
   private sessionPaused = false;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private restartAttempts = 0;
+  private unexpectedEndCount = 0;
+  private recognitionStarting = false;
   private abortController: AbortController | null = null;
   private processing = false;
   private messages: VoiceMessage[] = [];
@@ -237,12 +257,14 @@ export class VoicePipeline {
   private voiceRate: number;
   private voiceId: string | null;
   private interimTranscript = "";
+  private readSourcesAloud = false;
   private failedUserMessage: VoiceMessage | null = null;
   private failedUserSaved = false;
   private speechStoppedByUser = false;
   private speaking = false;
   private activeAudio: HTMLAudioElement | null = null;
   private activeAudioUrl: string | null = null;
+  private activeAudioFinish: (() => void) | null = null;
   private ttsAbortController: AbortController | null = null;
   private cancelled = false;
   private requestGeneration = 0;
@@ -256,6 +278,11 @@ export class VoicePipeline {
   private ttsPlaybackStartedResolver: (() => void) | null = null;
   private ttsPlaybackStartedFlag = false;
   private segmentAbortController: AbortController | null = null;
+  private prefetchedTtsAudio: {
+    text: string;
+    controller: AbortController;
+    promise: Promise<Blob | null>;
+  } | null = null;
   private pendingAssistantSave: {
     message: VoiceMessage;
     conversationId: string;
@@ -292,13 +319,18 @@ export class VoicePipeline {
 
   setVoiceRate(rate: number) {
     if (!Number.isFinite(rate)) return;
-    this.voiceRate = Math.min(2, Math.max(0.5, rate));
+    const nextRate = Math.min(2, Math.max(0.5, rate));
+    if (nextRate === this.voiceRate) return;
+    this.voiceRate = nextRate;
+    this.prefetchedTtsAudio?.controller.abort();
+    this.prefetchedTtsAudio = null;
+    if (this.activeAudio && this.ttsQueue.length > 0) void this.prefetchNextTtsAudio();
   }
 
   constructor(
     mode: LordMode = "balanced",
     autoSpeak = true,
-    voiceRate = 1,
+    voiceRate = DEFAULT_VOICE_RATE,
     voiceId: string | null = null,
   ) {
     this.mode = mode;
@@ -320,6 +352,7 @@ export class VoicePipeline {
     this.sessionPaused = false;
     this.continuousSession = true;
     this.restartAttempts = 0;
+    this.unexpectedEndCount = 0;
     return this.startListening();
   }
 
@@ -337,23 +370,49 @@ export class VoicePipeline {
     this.sessionPaused = false;
     this.continuousSession = true;
     this.restartAttempts = 0;
+    this.unexpectedEndCount = 0;
     if (this.processing || this.speaking) return true;
     return this.startListening();
   }
 
   private resumeAfterTurn() {
-    if (!this.continuousSession || this.cancelled || this.processing || this.speaking) return;
-    if (this.restartTimer) clearTimeout(this.restartTimer);
+    if (
+      !this.continuousSession ||
+      this.cancelled ||
+      this.processing ||
+      this.speaking ||
+      this.recognition ||
+      this.restartTimer
+    )
+      return;
     this.onStatusChange("wake_listening");
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null;
-      if (!this.continuousSession || this.cancelled) return;
-      if (!this.startListening()) this.scheduleRecognitionRetry();
+      this.restartListening();
     }, 250);
   }
 
+  private restartListening() {
+    if (
+      !this.continuousSession ||
+      this.cancelled ||
+      this.processing ||
+      this.recognition ||
+      this.restartTimer
+    )
+      return;
+    if (!this.startListening(true)) this.scheduleRecognitionRetry();
+  }
+
   private scheduleRecognitionRetry() {
-    if (!this.continuousSession || this.cancelled || this.restartTimer) return;
+    if (
+      !this.continuousSession ||
+      this.cancelled ||
+      this.restartTimer ||
+      this.recognition ||
+      this.processing
+    )
+      return;
     if (this.restartAttempts >= 3) {
       this.continuousSession = false;
       this.onError("Speech recognition stopped repeatedly. Restart voice or use text chat.");
@@ -361,17 +420,28 @@ export class VoicePipeline {
       return;
     }
     const delay = 400 * 2 ** this.restartAttempts++;
+    logRecognitionDiagnostic("restart_attempt_scheduled", {
+      delayMs: delay,
+      attempt: this.restartAttempts,
+      sessionActive: this.continuousSession,
+      paused: this.sessionPaused,
+      processing: this.processing,
+    });
+    this.onStatusChange("restarting");
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null;
-      if (this.continuousSession && !this.cancelled && !this.processing) {
-        if (!this.startListening()) this.scheduleRecognitionRetry();
-      }
+      this.restartListening();
     }, delay);
   }
 
-  startListening() {
+  startListening(isAutomaticRestart = false) {
     if (this.processing) return false;
-    if (this.recognition) return false;
+    if (this.recognition || this.recognitionStarting) {
+      logRecognitionDiagnostic("start_ignored", {
+        reason: "recognition_already_starting_or_active",
+      });
+      return false;
+    }
     this.cancelled = false;
     this.stopSpeaking();
     const Recognition = getSpeechRecognitionConstructor();
@@ -390,33 +460,98 @@ export class VoicePipeline {
     recognition.lang = getVoiceRecognitionLanguage();
     recognition.continuous = false;
     recognition.interimResults = true;
+    logRecognitionDiagnostic("initialized", {
+      language: recognition.lang,
+      continuous: recognition.continuous,
+      interimResults: recognition.interimResults,
+      automaticRestart: isAutomaticRestart,
+    });
     let finalHandled = false;
     this.interimTranscript = "";
     recognition.onstart = () => {
-      if (this.recognition === recognition) this.onStatusChange("command_listening");
+      if (this.recognition !== recognition) return;
+      this.recognitionStarting = false;
+      // Chrome normally runs a finite recognition session. Once a new instance
+      // has actually started, previous end/error retries are no longer a
+      // consecutive failure streak.
+      this.restartAttempts = 0;
+      this.onError("");
+      logVoiceEvent("recognition_resumed");
+      logRecognitionDiagnostic("started", {
+        sessionActive: this.continuousSession,
+        paused: this.sessionPaused,
+        language: recognition.lang,
+      });
+      this.onStatusChange("command_listening");
+    };
+    recognition.onaudiostart = () => {
+      if (this.recognition !== recognition) return;
+      logRecognitionDiagnostic("audio_started", {
+        sessionActive: this.continuousSession,
+        paused: this.sessionPaused,
+      });
+    };
+    recognition.onspeechstart = () => {
+      if (this.recognition !== recognition) return;
+      logRecognitionDiagnostic("speech_detected", {
+        sessionActive: this.continuousSession,
+        paused: this.sessionPaused,
+      });
+    };
+    recognition.onspeechend = () => {
+      if (this.recognition !== recognition) return;
+      logRecognitionDiagnostic("speech_ended", {
+        sessionActive: this.continuousSession,
+        paused: this.sessionPaused,
+      });
+    };
+    recognition.onaudioend = () => {
+      if (this.recognition !== recognition) return;
+      logRecognitionDiagnostic("audio_ended", {
+        sessionActive: this.continuousSession,
+        paused: this.sessionPaused,
+      });
     };
     recognition.onresult = (event) => {
       if (this.recognition !== recognition || finalHandled) return;
+      this.recognitionStarting = false;
+      const resultRows = Array.from(event.results);
+      const finalRows = resultRows.filter((result) => result.isFinal);
       const transcript = Array.from(event.results)
         .map((result) => result[0]?.transcript ?? "")
         .join(" ")
         .trim();
-      this.interimTranscript = transcript;
-      if (transcript) {
+      logRecognitionDiagnostic("result_event", {
+        resultCount: resultRows.length,
+        finalResultCount: finalRows.length,
+        transcriptCharacters: transcript.length,
+        sessionActive: this.continuousSession,
+        paused: this.sessionPaused,
+      });
+      if (transcript && transcript !== this.interimTranscript) {
+        this.interimTranscript = transcript;
         this.restartAttempts = 0;
+        this.unexpectedEndCount = 0;
         if (!voiceClock.marks.has("speech_start")) {
           voiceMark("speech_start");
           logVoiceEvent("speech_start", { chars: transcript.length });
         }
         this.onTranscript(transcript);
+        if (finalRows.length === 0) {
+          logRecognitionDiagnostic("interim_transcript", { characters: transcript.length });
+        }
       }
-      const finalTranscript = Array.from(event.results)
-        .filter((result) => result.isFinal)
+      const finalTranscript = finalRows
         .map((result) => result[0]?.transcript ?? "")
         .join(" ")
         .trim();
       if (finalTranscript && !finalHandled) {
         finalHandled = true;
+        logRecognitionDiagnostic("final_transcript", {
+          characters: finalTranscript.length,
+          sessionActive: this.continuousSession,
+          commandHandlerInstalled: Boolean(this.onCommand),
+        });
         logVoiceEvent("transcript_captured", { characters: finalTranscript.length });
         this.stopListening();
         if (finalTranscript.trim().length < 2) {
@@ -436,6 +571,10 @@ export class VoicePipeline {
         void this.processSpeech(finalTranscript);
       } else if (Array.from(event.results).some((result) => result.isFinal) && !finalHandled) {
         finalHandled = true;
+        logRecognitionDiagnostic("empty_final_transcript", {
+          resultCount: resultRows.length,
+          sessionActive: this.continuousSession,
+        });
         this.stopListening();
         if (this.continuousSession) {
           this.onTranscript("");
@@ -450,17 +589,23 @@ export class VoicePipeline {
     };
     recognition.onerror = (event) => {
       if (this.recognition !== recognition) return;
-      if (event.error === "aborted") return;
+      this.recognitionStarting = false;
+      logRecognitionDiagnostic("error", {
+        code: event.error ?? "unknown",
+        sessionActive: this.continuousSession,
+        paused: this.sessionPaused,
+        processing: this.processing,
+      });
+      if (event.error === "aborted") {
+        this.detachRecognition(recognition);
+        if (this.continuousSession) this.scheduleRecognitionRetry();
+        return;
+      }
       logVoiceEvent("recognition_error", { code: event.error ?? "unknown" });
       if (event.error === "no-speech" || event.error === "network") {
         this.detachRecognition(recognition, true);
         if (this.continuousSession) {
-          if (event.error === "network") {
-            this.onError(
-              "Speech recognition lost its connection to the speech service. Reconnecting…",
-            );
-          }
-          this.onStatusChange("wake_listening");
+          this.onStatusChange("restarting");
           this.scheduleRecognitionRetry();
         } else {
           this.onError(
@@ -475,39 +620,79 @@ export class VoicePipeline {
       }
       this.detachRecognition(recognition, true);
       this.onError(
-        event.error === "not-allowed" || event.error === "service-not-allowed"
+        event.error === "not-allowed"
           ? "Microphone permission was denied. Allow access and try again."
-          : event.error === "network"
-            ? "Speech recognition could not reach its speech service. Check your connection and retry, or use text chat."
-            : event.error === "audio-capture"
-              ? "No usable microphone was found. Check your microphone or use text chat."
-              : `Speech recognition was interrupted (${event.error ?? "unknown error"}). Tap the microphone to retry.`,
+          : event.error === "service-not-allowed"
+            ? "This browser or device has disabled its speech recognition service. Check browser settings or use text chat."
+            : event.error === "language-not-supported"
+              ? `The speech service does not support ${recognition.lang}. Choose another recognition language in Settings.`
+              : event.error === "network"
+                ? "Speech recognition could not reach its speech service. Check your connection and retry, or use text chat."
+                : event.error === "audio-capture"
+                  ? "No usable microphone was found. Check your microphone or use text chat."
+                  : `Speech recognition was interrupted (${event.error ?? "unknown error"}). Tap the microphone to retry.`,
       );
       this.onStatusChange("error");
       this.continuousSession = false;
     };
     recognition.onend = () => {
       if (this.recognition !== recognition) return;
+      this.recognitionStarting = false;
+      logRecognitionDiagnostic("ended", {
+        sessionActive: this.continuousSession,
+        paused: this.sessionPaused,
+        processing: this.processing,
+        finalHandled,
+        unexpectedEndCount: this.unexpectedEndCount,
+      });
       this.detachRecognition(recognition);
-      if (!finalHandled && !this.processing) {
-        if (this.continuousSession) this.scheduleRecognitionRetry();
-        else this.onStatusChange("wake_listening");
-      }
+      if (finalHandled || this.processing) return;
+      if (this.continuousSession && !this.cancelled) {
+        this.unexpectedEndCount += 1;
+        if (this.unexpectedEndCount >= 5) {
+          this.continuousSession = false;
+          this.onError(
+            "Speech recognition keeps closing before hearing speech. Restart voice or use text chat.",
+          );
+          this.onStatusChange("error");
+          return;
+        }
+        this.scheduleRecognitionRetry();
+      } else this.onStatusChange("wake_listening");
     };
     this.recognition = recognition;
+    this.recognitionStarting = true;
     try {
-      this.onStatusChange("requesting_permission");
+      this.onStatusChange(isAutomaticRestart ? "restarting" : "requesting_permission");
+      logRecognitionDiagnostic("start_called", {
+        sessionActive: this.continuousSession,
+        paused: this.sessionPaused,
+        language: recognition.lang,
+        automaticRestart: isAutomaticRestart,
+      });
       recognition.start();
       logVoiceEvent("recognition_started");
       return true;
     } catch (error) {
       logVoiceEvent("recognition_start_failed");
       this.recognition = null;
+      this.recognitionStarting = false;
+      logRecognitionDiagnostic("start_failed", {
+        errorName: error instanceof Error ? error.name : "unknown",
+        sessionActive: this.continuousSession,
+        paused: this.sessionPaused,
+      });
+      const denied = error instanceof DOMException && error.name === "NotAllowedError";
+      const noMicrophone = error instanceof DOMException && error.name === "NotFoundError";
+      if (isAutomaticRestart && !denied && !noMicrophone && this.continuousSession) {
+        this.onStatusChange("restarting");
+        return false;
+      }
       this.continuousSession = false;
       this.onError(
-        error instanceof DOMException && error.name === "NotAllowedError"
+        denied
           ? "Microphone permission was denied. Allow microphone access, then retry voice."
-          : error instanceof DOMException && error.name === "NotFoundError"
+          : noMicrophone
             ? "No microphone is available. Connect one or use text chat."
             : "Speech recognition could not start. Use the text command box or retry.",
       );
@@ -668,6 +853,7 @@ export class VoicePipeline {
     if (!text || this.processing) return;
     let failureStage: VoiceFailureStage = "conversation";
     this.cancelled = false;
+    this.readSourcesAloud = shouldReadSourcesAloud(text);
     const generation = ++this.requestGeneration;
     this.stopListening();
     this.processing = true;
@@ -784,7 +970,7 @@ export class VoicePipeline {
       }
 
       failureStage = "response";
-      const answer = await this.streamAiResponse(response, abortController);
+      const answer = await this.streamAiResponse(response, abortController, this.readSourcesAloud);
       if (generation !== this.requestGeneration) return;
       this.abortController = null;
       if (!answer.trim()) throw new Error("LORD returned an empty response. Retry your command.");
@@ -857,7 +1043,7 @@ export class VoicePipeline {
           // speech synthesis so LORD's reply is still spoken.
           this.ttsQueue = [];
           this.isPlayingTts = false;
-          await this.speak(answer);
+          await this.speak(answer, this.readSourcesAloud);
         }
       }
       if (generation !== this.requestGeneration) return;
@@ -905,7 +1091,14 @@ export class VoicePipeline {
     const n = buffer.length;
     while (i < n) {
       const ch = buffer[i];
-      const isSentenceEnd = ch === "." || ch === "!" || ch === "?";
+      const tokenStart = Math.max(
+        buffer.lastIndexOf(" ", i),
+        buffer.lastIndexOf("\n", i),
+        buffer.lastIndexOf("(", i),
+        buffer.lastIndexOf("<", i),
+      );
+      const isUrlToken = /(?:https?:\/\/|www\.)/i.test(buffer.slice(tokenStart + 1, i + 1));
+      const isSentenceEnd = (ch === "." || ch === "!" || ch === "?") && !isUrlToken;
       const isClauseEnd =
         (ch === "," || ch === ";" || ch === "—" || ch === "\n") && i - start >= 35;
       if (isSentenceEnd || isClauseEnd) {
@@ -931,6 +1124,7 @@ export class VoicePipeline {
   private async streamAiResponse(
     response: Response,
     abortController: AbortController,
+    readSourcesAloud = false,
   ): Promise<string> {
     if (!response.body) throw new Error("No response body");
     const reader = response.body.getReader();
@@ -938,6 +1132,7 @@ export class VoicePipeline {
     let buf = "";
     let answer = "";
     let firstToken = true;
+    let suppressSourceSpeech = false;
 
     const handleDelta = (delta: string) => {
       if (firstToken) {
@@ -947,21 +1142,28 @@ export class VoicePipeline {
       }
       answer += delta;
       this.onResponse(answer);
-      if (this.autoSpeak) {
-        const { sentences, remainder } = this.extractSentences(this.partialSentence + delta);
+      if (this.autoSpeak && (!suppressSourceSpeech || readSourcesAloud)) {
+        let speechBuffer = this.partialSentence + delta;
+        if (!readSourcesAloud && !suppressSourceSpeech) {
+          const sourceSectionStart = findSpeechSourceSectionStart(speechBuffer);
+          if (sourceSectionStart !== null) {
+            speechBuffer = speechBuffer.slice(0, sourceSectionStart);
+            suppressSourceSpeech = true;
+          }
+        }
+        const { sentences, remainder } = this.extractSentences(speechBuffer);
         this.partialSentence = remainder;
         for (const sentence of sentences) {
           if (!voiceClock.marks.has("tts_first_chunk_ready")) voiceMark("tts_first_chunk_ready");
-          this.enqueueTtsSegment(sentence);
+          this.enqueueTtsSegment(sentence, readSourcesAloud);
         }
-        if (this.partialSentence.length > 55) {
-          const splitAt = this.partialSentence.lastIndexOf(" ", 55);
-          const boundary = splitAt > 25 ? splitAt : 55;
-          const forced = this.partialSentence.slice(0, boundary).trim();
-          this.partialSentence = this.partialSentence.slice(boundary).trim();
+        if (!suppressSourceSpeech && this.partialSentence.length > 55) {
+          const boundary = findSafeSpeechChunkBoundary(this.partialSentence, 55);
+          const forced = boundary > 0 ? this.partialSentence.slice(0, boundary).trim() : "";
+          if (boundary > 0) this.partialSentence = this.partialSentence.slice(boundary).trim();
           if (forced) {
             if (!voiceClock.marks.has("tts_first_chunk_ready")) voiceMark("tts_first_chunk_ready");
-            this.enqueueTtsSegment(forced);
+            this.enqueueTtsSegment(forced, readSourcesAloud);
           }
         }
       }
@@ -1022,17 +1224,18 @@ export class VoicePipeline {
     this.partialSentence = "";
     if (remainder && this.autoSpeak) {
       if (!voiceClock.marks.has("tts_first_chunk_ready")) voiceMark("tts_first_chunk_ready");
-      this.enqueueTtsSegment(remainder);
+      this.enqueueTtsSegment(remainder, readSourcesAloud);
     }
     return answer;
   }
 
-  private enqueueTtsSegment(sentence: string) {
-    const clean = normalizeSpeechText(sentence);
+  private enqueueTtsSegment(sentence: string, readSourcesAloud = this.readSourcesAloud) {
+    const clean = normalizeSpeechText(sentence, { readSourcesAloud });
     if (!clean) return;
     this.ttsQueue.push(clean);
     if (!voiceClock.marks.has("tts_request")) voiceMark("tts_request");
     logVoiceEvent("tts_segment_queued", { chars: clean.length, queued: this.ttsQueue.length });
+    if (this.activeAudio && this.isPlayingTts) void this.prefetchNextTtsAudio();
     void this.playTtsQueue();
   }
 
@@ -1075,26 +1278,60 @@ export class VoicePipeline {
     }
   }
 
-  private async playTtsSegment(segment: string): Promise<void> {
-    if (typeof window === "undefined") return;
-    const controller = new AbortController();
-    this.segmentAbortController = controller;
+  private async requestTtsAudio(segment: string, signal: AbortSignal): Promise<Blob | null> {
     try {
-      if (!voiceClock.marks.has("tts_request")) voiceMark("tts_request");
       const response = await authenticatedFetch(`${getApiBaseUrl()}/api/voice/tts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: segment, speed: this.voiceRate, voiceId: this.voiceId }),
-        signal: controller.signal,
+        body: JSON.stringify({
+          text: segment,
+          speed: this.voiceRate,
+          voiceId: this.voiceId,
+          readSourcesAloud: this.readSourcesAloud,
+        }),
+        signal,
       });
+      if (!response.ok || signal.aborted) {
+        if (!signal.aborted) logVoiceEvent("tts_unavailable", { status: response.status });
+        return null;
+      }
+      const audio = await response.blob();
+      return signal.aborted || audio.size === 0 ? null : audio;
+    } catch {
+      if (!signal.aborted) logVoiceEvent("tts_unavailable");
+      return null;
+    }
+  }
+
+  /** Generate one queued clip while the current Fish Audio clip is playing. */
+  private prefetchNextTtsAudio() {
+    if (this.prefetchedTtsAudio || !this.activeAudio || this.ttsQueue.length === 0) return;
+    const text = this.ttsQueue[0];
+    const controller = new AbortController();
+    const pending = {
+      text,
+      controller,
+      promise: this.requestTtsAudio(text, controller.signal),
+    };
+    this.prefetchedTtsAudio = pending;
+  }
+
+  private async playTtsSegment(segment: string): Promise<void> {
+    if (typeof window === "undefined") return;
+    const prefetched = this.prefetchedTtsAudio?.text === segment ? this.prefetchedTtsAudio : null;
+    if (prefetched) this.prefetchedTtsAudio = null;
+    const controller = prefetched?.controller ?? new AbortController();
+    this.segmentAbortController = controller;
+    try {
+      if (!voiceClock.marks.has("tts_request")) voiceMark("tts_request");
+      const audioBlob = prefetched
+        ? await prefetched.promise
+        : await this.requestTtsAudio(segment, controller.signal);
       if (controller.signal.aborted) return;
-      if (!response.ok) {
+      if (!audioBlob) {
         this.resolvePlaybackStarted();
-        logVoiceEvent("tts_unavailable", { status: response.status });
         return;
       }
-      const audioBlob = await response.blob();
-      if (controller.signal.aborted) return;
       voiceMark("tts_first_audio");
       logVoiceEvent("tts_first_audio", { segmentChars: segment.length });
       const audioUrl = URL.createObjectURL(audioBlob);
@@ -1103,17 +1340,21 @@ export class VoicePipeline {
       this.activeAudioUrl = audioUrl;
       audio.preload = "auto";
       const finished = new Promise<void>((resolve) => {
+        this.activeAudioFinish = resolve;
         audio.onended = () => {
+          if (this.activeAudioFinish === resolve) this.activeAudioFinish = null;
           this.clearActiveAudio(audio);
           resolve();
         };
         audio.onerror = () => {
+          if (this.activeAudioFinish === resolve) this.activeAudioFinish = null;
           this.clearActiveAudio(audio);
           logVoiceEvent("tts_playback_failed");
           resolve();
         };
       });
       await audio.play();
+      this.prefetchNextTtsAudio();
       if (!voiceClock.marks.has("tts_playback_start")) voiceMark("tts_playback_start");
       this.resolvePlaybackStarted();
       this.speaking = true;
@@ -1173,9 +1414,9 @@ export class VoicePipeline {
     return buildVoiceMetrics();
   }
 
-  private async speak(text: string): Promise<boolean> {
+  private async speak(text: string, readSourcesAloud = this.readSourcesAloud): Promise<boolean> {
     if (typeof window === "undefined" || !text) return false;
-    const speechText = normalizeSpeechText(text);
+    const speechText = normalizeSpeechText(text, { readSourcesAloud });
     if (!speechText) return false;
     const playbackGeneration = this.speechGeneration;
     const controller = new AbortController();
@@ -1184,7 +1425,12 @@ export class VoicePipeline {
       const response = await authenticatedFetch(`${getApiBaseUrl()}/api/voice/tts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: speechText, speed: this.voiceRate, voiceId: this.voiceId }),
+        body: JSON.stringify({
+          text: speechText,
+          speed: this.voiceRate,
+          voiceId: this.voiceId,
+          readSourcesAloud,
+        }),
         signal: controller.signal,
       });
       if (playbackGeneration !== this.speechGeneration) return false;
@@ -1289,7 +1535,10 @@ export class VoicePipeline {
   }
 
   private detachRecognition(recognition: SpeechRecognitionLike, abort = false) {
-    if (this.recognition === recognition) this.recognition = null;
+    if (this.recognition === recognition) {
+      this.recognition = null;
+      this.recognitionStarting = false;
+    }
     recognition.onresult = null;
     recognition.onerror = null;
     recognition.onend = null;
@@ -1307,6 +1556,8 @@ export class VoicePipeline {
     this.ttsAbortController = null;
     this.segmentAbortController?.abort();
     this.segmentAbortController = null;
+    this.prefetchedTtsAudio?.controller.abort();
+    this.prefetchedTtsAudio = null;
     this.ttsQueue = [];
     this.isPlayingTts = false;
     if (this.ttsDrainResolver) {
@@ -1316,6 +1567,8 @@ export class VoicePipeline {
     }
     const audio = this.activeAudio;
     this.activeAudio = null;
+    const finishActiveAudio = this.activeAudioFinish;
+    this.activeAudioFinish = null;
     if (audio) {
       audio.onended = null;
       audio.onerror = null;
@@ -1324,6 +1577,7 @@ export class VoicePipeline {
       this.speaking = false;
       if (this.activeAudioUrl) URL.revokeObjectURL(this.activeAudioUrl);
       this.activeAudioUrl = null;
+      finishActiveAudio?.();
       this.resumeAfterTurn();
     }
     if (this.speaking && typeof window !== "undefined" && "speechSynthesis" in window) {

@@ -339,6 +339,7 @@ function VoicePage() {
     ended: "Voice conversation ended",
     paused: "Voice mode paused",
     requesting_permission: "Requesting microphone access",
+    restarting: "Reconnecting speech recognition",
     wake_listening: enabled ? "Ready for your response" : "Ready when you are",
     activated: "LORD activated",
     command_listening: "Listening to your command",

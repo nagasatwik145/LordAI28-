@@ -88,6 +88,60 @@ function speakUrl(url: string) {
   return `${spoken}${trailing}`;
 }
 
+export function shouldReadSourcesAloud(userRequest: string): boolean {
+  return /\b(?:read|say|speak|recite|spell out|describe)\b.{0,60}\b(?:sources?|citations?|references?|urls?|links?|websites?)\b|\b(?:sources?|citations?|references?|urls?|links?|websites?)\b.{0,60}\b(?:aloud|out loud|verbally)\b/i.test(
+    userRequest,
+  );
+}
+
+/** Return the start of a citation-only footer so streaming TTS can omit it. */
+export function findSpeechSourceSectionStart(text: string): number | null {
+  const heading =
+    /^[\t ]*(?:#{1,6}[\t ]*)?(?:sources?|references?|citations|further reading)\b[\t ]*:?[\t ]*$/im.exec(
+      text,
+    );
+  const inline =
+    /(?:^|[\n.!?]\s+)(?:#{1,6}\s*)?(sources?|references?|citations|further reading)\s*:/i.exec(
+      text,
+    );
+  const headingStart = heading
+    ? text.lastIndexOf("\n", heading.index - 1) + 1
+    : Number.POSITIVE_INFINITY;
+  const inlineStart = inline
+    ? inline.index + inline[0].toLowerCase().lastIndexOf(inline[1].toLowerCase())
+    : Number.POSITIVE_INFINITY;
+  const start = Math.min(headingStart, inlineStart);
+  return Number.isFinite(start) ? start : null;
+}
+
+export function findSafeSpeechChunkBoundary(text: string, maxLength: number): number {
+  const isSafeBoundary = (index: number) => {
+    const before = text.slice(0, index);
+    const tokenStart = Math.max(before.lastIndexOf(" "), before.lastIndexOf("\n")) + 1;
+    const token = text.slice(tokenStart, index);
+    const openBracket = before.lastIndexOf("[") > before.lastIndexOf("]");
+    const openLinkTarget = before.lastIndexOf("](") > before.lastIndexOf(")");
+    const backticks = (before.match(/`/g) ?? []).length;
+    return (
+      !openBracket &&
+      !openLinkTarget &&
+      backticks % 2 === 0 &&
+      !/(?:https?:\/\/|www\.)/i.test(token)
+    );
+  };
+  let boundary = Math.min(maxLength, text.length - 1);
+  while (boundary > 25 && !/\s/.test(text[boundary])) boundary -= 1;
+  while (boundary > 25 && !isSafeBoundary(boundary)) {
+    boundary = text.lastIndexOf(" ", boundary - 1);
+  }
+  if (boundary > 25) return boundary;
+  boundary = text.indexOf(" ", maxLength);
+  while (boundary !== -1 && !isSafeBoundary(boundary)) {
+    boundary = text.indexOf(" ", boundary + 1);
+  }
+  return boundary;
+}
+
 function speakDate(match: string, year: string, month: string, day: string) {
   const monthIndex = Number(month) - 1;
   const dayNumber = Number(day);
@@ -99,16 +153,27 @@ function speakDate(match: string, year: string, month: string, day: string) {
  * Produces speech-only text from a response. Keep the stored/displayed answer
  * intact; call this only at TTS boundaries.
  */
-export function normalizeSpeechText(input: string): string {
+export function normalizeSpeechText(
+  input: string,
+  options: { readSourcesAloud?: boolean } = {},
+): string {
   if (!input) return "";
 
   let text = input.normalize("NFKC").replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, "");
+  const readSourcesAloud = options.readSourcesAloud === true;
 
-  // Strip out Sources / References / Citations sections entirely so the voice never reads citations or links out loud
-  text = text.replace(/(\n\s*#{1,6}\s*(?:sources|references|citations|source)|sources:|references:|citations:)\b[\s\S]*/gi, "");
+  if (!readSourcesAloud) {
+    const sourceSectionStart = findSpeechSourceSectionStart(text);
+    if (sourceSectionStart !== null) text = text.slice(0, sourceSectionStart);
+  }
 
-  // Strip out bracketed citations like [1], [2], etc.
-  text = text.replace(/\[\d+\]/g, "");
+  // Citation tokens are metadata; linked prose labels are preserved below.
+  if (!readSourcesAloud) {
+    text = text
+      .replace(/\[(?:\d+|(?:S|source|ref(?:erence)?)[\s_-]?\d+)\]\([^)]*\)/gi, " ")
+      .replace(/\[(?:\d+|(?:S|source|ref(?:erence)?)[\s_-]?\d+|\^[\w-]+)\]/gi, " ")
+      .replace(/【\d+】/g, " ");
+  }
 
   // Turn machine-formatted JSON into key/value phrases instead of reading its punctuation.
   text = text.replace(/```\s*(?:json|jsonc)\s*\n?([\s\S]*?)```/gi, (block, json: string) => {
@@ -119,10 +184,11 @@ export function normalizeSpeechText(input: string): string {
     }
   });
 
-  // Keep link labels and destinations, but never send Markdown delimiters to speech.
+  // Keep useful link labels. Only include destinations for an explicit read-aloud request.
   text = text.replace(/!?\[([^\]]*)\]\(([^)]+)\)/g, (_match, label: string, url: string) => {
     const linkText = label.trim() || "image";
-    return `${linkText} (link: ${url})`;
+    if (!readSourcesAloud && /^(?:sources?|citations?|references?)$/i.test(linkText)) return " ";
+    return readSourcesAloud ? `${linkText} (link: ${url})` : linkText;
   });
 
   // Protect addresses and URLs while punctuation and Markdown are normalized.
@@ -150,7 +216,15 @@ export function normalizeSpeechText(input: string): string {
           .replace(/_/g, " underscore "),
       ),
   );
-  text = text.replace(/\b(?:https?:\/\/|www\.)[^\s<>()[\]{}]+/gi, (url) => protect(speakUrl(url)));
+  text = text.replace(/\b(?:https?:\/\/|www\.)[^\s<>()[\]{}]+/gi, (url) =>
+    readSourcesAloud ? protect(speakUrl(url)) : " ",
+  );
+  if (!readSourcesAloud) {
+    text = text.replace(
+      /\b(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,}(?:\/[\w./?%&=+#-]*)?/gi,
+      " ",
+    );
+  }
 
   // Retain code contents while removing fences and language labels. JSON not inside a
   // fenced block is handled conservatively so prose and technical terms remain readable.
@@ -233,7 +307,10 @@ export function normalizeSpeechText(input: string): string {
     })
     .replace(/([\p{L}\d])@(?=[\p{L}\d_])/gu, "$1 at ")
     .replace(/(^|\s)@(?=[\p{L}\d_])/gu, "$1at ")
-    .replace(/\bC\s*#\b/g, "C sharp");
+    .replace(/\bC\s*#\b/g, "C sharp")
+    .replace(/(\d+(?:\.\d+)?) dollars (thousand|million|billion|trillion)\b/gi, "$1 $2 dollars");
+
+  text = text.replace(/(\d)\.(\d)/g, "$1LORDDECIMALPOINT$2");
 
   // A standalone symbol is noise; punctuation that shapes speech remains as punctuation.
   text = text
@@ -250,6 +327,7 @@ export function normalizeSpeechText(input: string): string {
     .replace(/([,;:.?])(?=[^\s])/g, "$1 ")
     .replace(/[\u2012-\u2015\u2212]/g, ", ")
     .replace(/\s*\n+\s*/g, ". ")
+    .replace(/LORDDECIMALPOINT/g, ".")
     .replace(/\s+/g, " ")
     .trim();
 
@@ -263,5 +341,6 @@ export function normalizeSpeechText(input: string): string {
     .replace(/\s+([,;:.?])/g, "$1")
     .replace(/([,;:.?])(?=[^\s])/g, "$1 ")
     .replace(/\s+/g, " ")
+    .replace(/(\d)\.\s+(\d)/g, "$1.$2")
     .trim();
 }

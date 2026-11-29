@@ -86,7 +86,7 @@ export function streamChat(
           console.info("Model attempt started", { requestId, model: modelId, attempt: index + 1 });
           try {
             for await (const event of client.streamChatEvents(
-              messages,
+              addActiveModelMetadata(messages, modelId),
               modelId,
               attempt.signal,
               maxTokens,
@@ -272,6 +272,22 @@ export function streamChat(
   });
 
   return createUIMessageStreamResponse({ stream });
+}
+
+function addActiveModelMetadata(messages: readonly ChatMessage[], modelId: string): ChatMessage[] {
+  const metadata = [
+    "ACTIVE MODEL METADATA FOR THIS RESPONSE (trusted deployment data):",
+    `Serving provider: OpenRouter. Selected model ID for this attempt: ${JSON.stringify(modelId)}.`,
+    "Use this only to answer a direct question about the model serving the current response. The serving provider is not necessarily the model creator.",
+  ].join("\n");
+  const result = messages.map((message) => ({ ...message }));
+  const systemIndex = result.findIndex((message) => message.role === "system");
+  if (systemIndex < 0) return [{ role: "system", content: metadata }, ...result];
+  result[systemIndex] = {
+    ...result[systemIndex],
+    content: `${result[systemIndex].content}\n\n${metadata}`,
+  };
+  return result;
 }
 
 function toLordError(error: OpenRouterError, model: string, requestId: string) {

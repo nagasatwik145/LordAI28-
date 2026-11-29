@@ -452,7 +452,6 @@ export const Route = createFileRoute("/api/chat")({
               mode,
               task: taskType,
               provider: selectedModel?.provider ?? "openrouter",
-              modelId: selectedCandidates[0],
             },
           });
 

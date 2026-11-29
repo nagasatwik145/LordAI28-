@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { Database } from "@/integrations/supabase/types";
 import { isFishVoiceIdFormat } from "@/lib/voice/fish-voice-catalog";
+import { DEFAULT_VOICE_RATE } from "@/lib/voice/preferences";
 
 const SettingsSchema = z.object({
   default_mode: z.enum(["fast", "balanced", "reasoning", "coding", "creative"]).optional(),
@@ -31,7 +32,7 @@ export const getUserSettings = createServerFn({ method: "GET" })
     return (
       data ?? {
         default_mode: "balanced",
-        voice_rate: 1,
+        voice_rate: DEFAULT_VOICE_RATE,
         voice_id: null,
         auto_speak: true,
         notifications_enabled: true,

@@ -4,19 +4,22 @@ import { requireSupabaseRequestAuth } from "@/integrations/supabase/auth-middlew
 import { apiErrorResponse } from "@/lib/api-error";
 import { LORD_DEFAULT_VOICE_ID, isFishVoiceIdFormat } from "@/lib/voice/fish-voice-catalog";
 import { normalizeSpeechText } from "@/lib/voice/speech-text";
+import { DEFAULT_VOICE_RATE } from "@/lib/voice/preferences";
+import { buildFishTtsRequestBody } from "@/lib/voice/fish-tts-request";
 
 const TtsRequestSchema = z.object({
   text: z.string().trim().min(1).max(12_000),
   model: z.string().trim().min(1).max(128).optional(),
   voiceId: z.string().trim().min(1).max(128).nullable().optional(),
   speed: z.number().min(0.5).max(2).optional(),
+  readSourcesAloud: z.boolean().optional(),
 });
 
 export const Route = createFileRoute("/api/voice/tts")({
   server: {
     middleware: [requireSupabaseRequestAuth],
     handlers: {
-      POST: async ({ request }) => {
+      POST: async ({ request }: { request: Request }) => {
         const requestId = crypto.randomUUID();
 
         try {
@@ -31,7 +34,9 @@ export const Route = createFileRoute("/api/voice/tts")({
             );
           }
 
-          const speechText = normalizeSpeechText(parsed.data.text);
+          const speechText = normalizeSpeechText(parsed.data.text, {
+            readSourcesAloud: parsed.data.readSourcesAloud,
+          });
           if (!speechText) {
             return apiErrorResponse(
               400,
@@ -84,12 +89,9 @@ export const Route = createFileRoute("/api/voice/tts")({
               Accept: "audio/mpeg",
               model,
             },
-            body: JSON.stringify({
-              text: speechText,
-              format: "mp3",
-              prosody: { speed: parsed.data.speed ?? 1 },
-              ...(voiceId ? { reference_id: voiceId } : {}),
-            }),
+            body: JSON.stringify(
+              buildFishTtsRequestBody(speechText, parsed.data.speed ?? DEFAULT_VOICE_RATE, voiceId),
+            ),
             signal: request.signal,
           });
           if (!upstream.ok) {

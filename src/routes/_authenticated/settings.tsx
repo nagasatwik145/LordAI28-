@@ -69,6 +69,7 @@ import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { toast } from "sonner";
 import { useWakeWord } from "@/components/lord/WakeWordProvider";
 import { FISH_VOICES, LORD_DEFAULT_VOICE_ID } from "@/lib/voice/fish-voice-catalog";
+import { DEFAULT_VOICE_RATE } from "@/lib/voice/preferences";
 import {
   VOICE_RECOGNITION_LANGUAGES,
   VOICE_RECOGNITION_LANGUAGE_KEY,
@@ -263,7 +264,7 @@ function SettingsPage() {
   });
 
   const [defaultMode, setDefaultMode] = useState("balanced");
-  const [voiceRate, setVoiceRate] = useState(1);
+  const [voiceRate, setVoiceRate] = useState(DEFAULT_VOICE_RATE);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [voiceId, setVoiceId] = useState<string>(LORD_DEFAULT_VOICE_ID);
   const [loadingPreviewVoiceId, setLoadingPreviewVoiceId] = useState<string | null>(null);
@@ -305,7 +306,7 @@ function SettingsPage() {
     };
     const allowedVoiceIds = new Set<string>(FISH_VOICES.map((voice) => voice.id));
     setDefaultMode(settings.default_mode ?? "balanced");
-    setVoiceRate(Number(settings.voice_rate ?? 1));
+    setVoiceRate(Number(settings.voice_rate ?? DEFAULT_VOICE_RATE));
     setAutoSpeak(settings.auto_speak ?? true);
     setVoiceId(
       settings.voice_id && allowedVoiceIds.has(settings.voice_id)

@@ -1,5 +1,6 @@
 import type { UIMessage } from "ai";
 import { describe, expect, it } from "vitest";
+import { LORD_SYSTEM_PROMPT } from "@/config/lord-config";
 import { buildChatContextMessages, type ChatContextOptions } from "./-context";
 
 const options: ChatContextOptions = {
@@ -13,7 +14,6 @@ const options: ChatContextOptions = {
     mode: "coding",
     task: "coding",
     provider: "openrouter",
-    modelId: "cohere/north-mini-code:free",
   },
 };
 
@@ -22,6 +22,20 @@ function message(id: string, role: "user" | "assistant", text: string): UIMessag
 }
 
 describe("chat context builder", () => {
+  it.each(["chat", "voice"])("keeps LORD identity instructions for %s requests", (workflow) => {
+    const result = buildChatContextMessages([message("identity-check", "user", "Who are you?")], {
+      ...options,
+      systemPrompt: LORD_SYSTEM_PROMPT,
+      application: { ...options.application, workflow },
+    });
+    const systemMessages = result.filter((item) => item.role === "system");
+    const systemText = systemMessages.map((item) => item.content).join("\n");
+
+    expect(systemText).toContain("You are LORD, the AI assistant within the LORD AI application");
+    expect(systemText).toContain("Do not identify yourself as the base model");
+    expect(systemText).toContain("If directly asked which model is serving this response");
+  });
+
   it("injects relevant memory and whitelisted application context", () => {
     const result = buildChatContextMessages(
       [message("user-1", "user", "Continue my authentication system")],
@@ -31,7 +45,6 @@ describe("chat context builder", () => {
     expect(result[0].role).toBe("system");
     expect(result[0].content).toContain("The user is building an authentication system");
     expect(result[0].content).toContain("/projects/current");
-    expect(result[0].content).toContain("cohere/north-mini-code:free");
     expect(result.at(-1)).toMatchObject({
       role: "user",
       content: "Continue my authentication system",
