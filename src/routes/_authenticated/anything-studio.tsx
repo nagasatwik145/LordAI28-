@@ -15,7 +15,6 @@ import {
   RefreshCw,
   Save,
   Sparkles,
-  Workflow,
 } from "lucide-react";
 import { z } from "zod";
 import { toast } from "sonner";
@@ -413,13 +412,6 @@ function AnythingStudioPage() {
               deliverables you need.
             </p>
           </div>
-          <div className="flex gap-2">
-            <Button variant="outline" asChild>
-              <Link to="/mind-graph">
-                <Workflow className="mr-2 h-4 w-4" /> Mind Graph
-              </Link>
-            </Button>
-          </div>
         </header>
 
         <div className="grid gap-6 lg:grid-cols-[minmax(280px,0.85fr)_minmax(0,1.7fr)]">
@@ -654,9 +646,9 @@ function AnythingStudioPage() {
                     <Link to="/projects" className="underline">
                       Projects
                     </Link>{" "}
-                    and
-                    <Link to="/mind-graph" className="ml-1 underline">
-                      Mind Graph
+                    and your saved context is available in{" "}
+                    <Link to="/memory" className="ml-1 underline">
+                      Memory &amp; Knowledge
                     </Link>
                     .
                   </p>

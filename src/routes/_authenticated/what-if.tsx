@@ -179,7 +179,7 @@ function WhatIfPage() {
       analysis: currentAnalysis,
       generatedAt: new Date().toISOString(),
       notice:
-        "Hypothetical decision support only. Numeric totals use the entered values and formula shown; qualitative content is not verified research.",
+        "Hypothetical decision support only. Numeric totals use the entered values and formula shown; qualitative claims are not externally verified.",
     };
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -276,7 +276,7 @@ function WhatIfPage() {
               </Button>
               <p className="text-xs text-muted-foreground">
                 AI-generated benefits, drawbacks, dependencies, and questions are hypotheses, not
-                verified facts or sourced research.
+                verified facts or live web sources.
               </p>
             </CardContent>
           </Card>

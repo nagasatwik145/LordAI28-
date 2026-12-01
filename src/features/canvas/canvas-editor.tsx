@@ -26,7 +26,6 @@ import {
   GitBranch,
   Lightbulb,
   BookOpen,
-  BarChart3,
   Maximize2,
   Minimize2,
   ChevronRight,
@@ -48,7 +47,6 @@ const ARTIFACT_TYPES: { value: ArtifactType; label: string; icon: React.ReactNod
   { value: "mind_map", label: "Mind Map", icon: <Workflow className="h-4 w-4" /> },
   { value: "note", label: "Note", icon: <Lightbulb className="h-4 w-4" /> },
   { value: "study_guide", label: "Study Guide", icon: <BookOpen className="h-4 w-4" /> },
-  { value: "research_report", label: "Research Report", icon: <BarChart3 className="h-4 w-4" /> },
 ];
 
 interface CanvasEditorProps {

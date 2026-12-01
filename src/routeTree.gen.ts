@@ -31,13 +31,11 @@ import { Route as AuthenticatedFeedRouteImport } from './routes/_authenticated/f
 import { Route as AuthenticatedImagesRouteImport } from './routes/_authenticated/images'
 import { Route as AuthenticatedLearnRouteImport } from './routes/_authenticated/learn'
 import { Route as AuthenticatedMemoryRouteImport } from './routes/_authenticated/memory'
-import { Route as AuthenticatedMindGraphRouteImport } from './routes/_authenticated/mind-graph'
 import { Route as AuthenticatedPersonalTutorRouteImport } from './routes/_authenticated/personal-tutor'
 import { Route as AuthenticatedPlanRouteImport } from './routes/_authenticated/plan'
 import { Route as AuthenticatedPracticeRouteImport } from './routes/_authenticated/practice'
 import { Route as AuthenticatedProductivityRouteImport } from './routes/_authenticated/productivity'
 import { Route as AuthenticatedProgressRouteImport } from './routes/_authenticated/progress'
-import { Route as AuthenticatedResearchRouteImport } from './routes/_authenticated/research'
 import { Route as AuthenticatedSearchRouteImport } from './routes/_authenticated/search'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
 import { Route as AuthenticatedStatisticsRouteImport } from './routes/_authenticated/statistics'
@@ -132,7 +130,6 @@ import { Route as ApiLordToolRouteImport } from './routes/api/lord/tool'
 import { Route as ApiObservabilityHealthRouteImport } from './routes/api/observability/health'
 import { Route as ApiProjectsIndexRouteImport } from './routes/api/projects/index'
 import { Route as ApiProjectsIdRouteImport } from './routes/api/projects/$id'
-import { Route as ApiResearchIndexRouteImport } from './routes/api/research/index'
 import { Route as ApiSharedTokenRouteImport } from './routes/api/shared/$token'
 import { Route as ApiSharesTokenRouteImport } from './routes/api/shares/$token'
 import { Route as ApiStudyPlansIndexRouteImport } from './routes/api/study-plans/index'
@@ -156,7 +153,6 @@ import { Route as ApiLordVisionScreenRouteImport } from './routes/api/lord/visio
 import { Route as ApiLordVisionWebcamRouteImport } from './routes/api/lord/vision/webcam'
 import { Route as ApiVoiceCatalogManageRouteImport } from './routes/api/voice/catalog/manage'
 import { Route as ApiLordIotDeviceActionRouteImport } from './routes/api/lord/iot/device/action'
-import { Route as ApiResearchIdSourcesIndexRouteImport } from './routes/api/research/$id/sources/index'
 import { Route as ApiStudyPlansIdAiGenerateRouteImport } from './routes/api/study-plans/$id/ai/generate'
 import { Route as ApiStudyPlansIdAiOptimizeRouteImport } from './routes/api/study-plans/$id/ai/optimize'
 import { Route as ApiStudyPlansIdAiSuggestRouteImport } from './routes/api/study-plans/$id/ai/suggest'
@@ -276,11 +272,6 @@ const AuthenticatedMemoryRoute = AuthenticatedMemoryRouteImport.update({
   path: '/memory',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const AuthenticatedMindGraphRoute = AuthenticatedMindGraphRouteImport.update({
-  id: '/mind-graph',
-  path: '/mind-graph',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
 const AuthenticatedPersonalTutorRoute =
   AuthenticatedPersonalTutorRouteImport.update({
     id: '/personal-tutor',
@@ -306,11 +297,6 @@ const AuthenticatedProductivityRoute =
 const AuthenticatedProgressRoute = AuthenticatedProgressRouteImport.update({
   id: '/progress',
   path: '/progress',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
-const AuthenticatedResearchRoute = AuthenticatedResearchRouteImport.update({
-  id: '/research',
-  path: '/research',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedSearchRoute = AuthenticatedSearchRouteImport.update({
@@ -800,11 +786,6 @@ const ApiProjectsIdRoute = ApiProjectsIdRouteImport.update({
   path: '/api/projects/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiResearchIndexRoute = ApiResearchIndexRouteImport.update({
-  id: '/api/research/',
-  path: '/api/research/',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiSharedTokenRoute = ApiSharedTokenRouteImport.update({
   id: '/api/shared/$token',
   path: '/api/shared/$token',
@@ -922,12 +903,6 @@ const ApiLordIotDeviceActionRoute = ApiLordIotDeviceActionRouteImport.update({
   path: '/api/lord/iot/device/action',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiResearchIdSourcesIndexRoute =
-  ApiResearchIdSourcesIndexRouteImport.update({
-    id: '/api/research/$id/sources/',
-    path: '/api/research/$id/sources/',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const ApiStudyPlansIdAiGenerateRoute =
   ApiStudyPlansIdAiGenerateRouteImport.update({
     id: '/ai/generate',
@@ -981,13 +956,11 @@ export interface FileRoutesByFullPath {
   '/images': typeof AuthenticatedImagesRoute
   '/learn': typeof AuthenticatedLearnRoute
   '/memory': typeof AuthenticatedMemoryRoute
-  '/mind-graph': typeof AuthenticatedMindGraphRoute
   '/personal-tutor': typeof AuthenticatedPersonalTutorRoute
   '/plan': typeof AuthenticatedPlanRoute
   '/practice': typeof AuthenticatedPracticeRoute
   '/productivity': typeof AuthenticatedProductivityRoute
   '/progress': typeof AuthenticatedProgressRoute
-  '/research': typeof AuthenticatedResearchRoute
   '/search': typeof AuthenticatedSearchRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/statistics': typeof AuthenticatedStatisticsRoute
@@ -1089,7 +1062,6 @@ export interface FileRoutesByFullPath {
   '/api/dashboards/': typeof ApiDashboardsIndexRoute
   '/api/knowledge/': typeof ApiKnowledgeIndexRoute
   '/api/projects/': typeof ApiProjectsIndexRoute
-  '/api/research/': typeof ApiResearchIndexRoute
   '/api/study-plans/': typeof ApiStudyPlansIndexRoute
   '/api/community/creators/$name': typeof ApiCommunityCreatorsNameRoute
   '/api/community/public/$slug': typeof ApiCommunityPublicSlugRoute
@@ -1110,7 +1082,6 @@ export interface FileRoutesByFullPath {
   '/api/study-plans/$id/ai/optimize': typeof ApiStudyPlansIdAiOptimizeRoute
   '/api/study-plans/$id/ai/suggest': typeof ApiStudyPlansIdAiSuggestRoute
   '/api/study-plans/$id/tasks/$taskId': typeof ApiStudyPlansIdTasksTaskIdRoute
-  '/api/research/$id/sources/': typeof ApiResearchIdSourcesIndexRoute
   '/api/study-plans/$id/tasks/': typeof ApiStudyPlansIdTasksIndexRoute
 }
 export interface FileRoutesByTo {
@@ -1134,13 +1105,11 @@ export interface FileRoutesByTo {
   '/images': typeof AuthenticatedImagesRoute
   '/learn': typeof AuthenticatedLearnRoute
   '/memory': typeof AuthenticatedMemoryRoute
-  '/mind-graph': typeof AuthenticatedMindGraphRoute
   '/personal-tutor': typeof AuthenticatedPersonalTutorRoute
   '/plan': typeof AuthenticatedPlanRoute
   '/practice': typeof AuthenticatedPracticeRoute
   '/productivity': typeof AuthenticatedProductivityRoute
   '/progress': typeof AuthenticatedProgressRoute
-  '/research': typeof AuthenticatedResearchRoute
   '/search': typeof AuthenticatedSearchRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/statistics': typeof AuthenticatedStatisticsRoute
@@ -1242,7 +1211,6 @@ export interface FileRoutesByTo {
   '/api/dashboards': typeof ApiDashboardsIndexRoute
   '/api/knowledge': typeof ApiKnowledgeIndexRoute
   '/api/projects': typeof ApiProjectsIndexRoute
-  '/api/research': typeof ApiResearchIndexRoute
   '/api/study-plans': typeof ApiStudyPlansIndexRoute
   '/api/community/creators/$name': typeof ApiCommunityCreatorsNameRoute
   '/api/community/public/$slug': typeof ApiCommunityPublicSlugRoute
@@ -1263,7 +1231,6 @@ export interface FileRoutesByTo {
   '/api/study-plans/$id/ai/optimize': typeof ApiStudyPlansIdAiOptimizeRoute
   '/api/study-plans/$id/ai/suggest': typeof ApiStudyPlansIdAiSuggestRoute
   '/api/study-plans/$id/tasks/$taskId': typeof ApiStudyPlansIdTasksTaskIdRoute
-  '/api/research/$id/sources': typeof ApiResearchIdSourcesIndexRoute
   '/api/study-plans/$id/tasks': typeof ApiStudyPlansIdTasksIndexRoute
 }
 export interface FileRoutesById {
@@ -1290,13 +1257,11 @@ export interface FileRoutesById {
   '/_authenticated/images': typeof AuthenticatedImagesRoute
   '/_authenticated/learn': typeof AuthenticatedLearnRoute
   '/_authenticated/memory': typeof AuthenticatedMemoryRoute
-  '/_authenticated/mind-graph': typeof AuthenticatedMindGraphRoute
   '/_authenticated/personal-tutor': typeof AuthenticatedPersonalTutorRoute
   '/_authenticated/plan': typeof AuthenticatedPlanRoute
   '/_authenticated/practice': typeof AuthenticatedPracticeRoute
   '/_authenticated/productivity': typeof AuthenticatedProductivityRoute
   '/_authenticated/progress': typeof AuthenticatedProgressRoute
-  '/_authenticated/research': typeof AuthenticatedResearchRoute
   '/_authenticated/search': typeof AuthenticatedSearchRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/statistics': typeof AuthenticatedStatisticsRoute
@@ -1398,7 +1363,6 @@ export interface FileRoutesById {
   '/api/dashboards/': typeof ApiDashboardsIndexRoute
   '/api/knowledge/': typeof ApiKnowledgeIndexRoute
   '/api/projects/': typeof ApiProjectsIndexRoute
-  '/api/research/': typeof ApiResearchIndexRoute
   '/api/study-plans/': typeof ApiStudyPlansIndexRoute
   '/api/community/creators/$name': typeof ApiCommunityCreatorsNameRoute
   '/api/community/public/$slug': typeof ApiCommunityPublicSlugRoute
@@ -1419,7 +1383,6 @@ export interface FileRoutesById {
   '/api/study-plans/$id/ai/optimize': typeof ApiStudyPlansIdAiOptimizeRoute
   '/api/study-plans/$id/ai/suggest': typeof ApiStudyPlansIdAiSuggestRoute
   '/api/study-plans/$id/tasks/$taskId': typeof ApiStudyPlansIdTasksTaskIdRoute
-  '/api/research/$id/sources/': typeof ApiResearchIdSourcesIndexRoute
   '/api/study-plans/$id/tasks/': typeof ApiStudyPlansIdTasksIndexRoute
 }
 export interface FileRouteTypes {
@@ -1446,13 +1409,11 @@ export interface FileRouteTypes {
     | '/images'
     | '/learn'
     | '/memory'
-    | '/mind-graph'
     | '/personal-tutor'
     | '/plan'
     | '/practice'
     | '/productivity'
     | '/progress'
-    | '/research'
     | '/search'
     | '/settings'
     | '/statistics'
@@ -1554,7 +1515,6 @@ export interface FileRouteTypes {
     | '/api/dashboards/'
     | '/api/knowledge/'
     | '/api/projects/'
-    | '/api/research/'
     | '/api/study-plans/'
     | '/api/community/creators/$name'
     | '/api/community/public/$slug'
@@ -1575,7 +1535,6 @@ export interface FileRouteTypes {
     | '/api/study-plans/$id/ai/optimize'
     | '/api/study-plans/$id/ai/suggest'
     | '/api/study-plans/$id/tasks/$taskId'
-    | '/api/research/$id/sources/'
     | '/api/study-plans/$id/tasks/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -1599,13 +1558,11 @@ export interface FileRouteTypes {
     | '/images'
     | '/learn'
     | '/memory'
-    | '/mind-graph'
     | '/personal-tutor'
     | '/plan'
     | '/practice'
     | '/productivity'
     | '/progress'
-    | '/research'
     | '/search'
     | '/settings'
     | '/statistics'
@@ -1707,7 +1664,6 @@ export interface FileRouteTypes {
     | '/api/dashboards'
     | '/api/knowledge'
     | '/api/projects'
-    | '/api/research'
     | '/api/study-plans'
     | '/api/community/creators/$name'
     | '/api/community/public/$slug'
@@ -1728,7 +1684,6 @@ export interface FileRouteTypes {
     | '/api/study-plans/$id/ai/optimize'
     | '/api/study-plans/$id/ai/suggest'
     | '/api/study-plans/$id/tasks/$taskId'
-    | '/api/research/$id/sources'
     | '/api/study-plans/$id/tasks'
   id:
     | '__root__'
@@ -1754,13 +1709,11 @@ export interface FileRouteTypes {
     | '/_authenticated/images'
     | '/_authenticated/learn'
     | '/_authenticated/memory'
-    | '/_authenticated/mind-graph'
     | '/_authenticated/personal-tutor'
     | '/_authenticated/plan'
     | '/_authenticated/practice'
     | '/_authenticated/productivity'
     | '/_authenticated/progress'
-    | '/_authenticated/research'
     | '/_authenticated/search'
     | '/_authenticated/settings'
     | '/_authenticated/statistics'
@@ -1862,7 +1815,6 @@ export interface FileRouteTypes {
     | '/api/dashboards/'
     | '/api/knowledge/'
     | '/api/projects/'
-    | '/api/research/'
     | '/api/study-plans/'
     | '/api/community/creators/$name'
     | '/api/community/public/$slug'
@@ -1883,7 +1835,6 @@ export interface FileRouteTypes {
     | '/api/study-plans/$id/ai/optimize'
     | '/api/study-plans/$id/ai/suggest'
     | '/api/study-plans/$id/tasks/$taskId'
-    | '/api/research/$id/sources/'
     | '/api/study-plans/$id/tasks/'
   fileRoutesById: FileRoutesById
 }
@@ -1965,7 +1916,6 @@ export interface RootRouteChildren {
   ApiDashboardsIndexRoute: typeof ApiDashboardsIndexRoute
   ApiKnowledgeIndexRoute: typeof ApiKnowledgeIndexRoute
   ApiProjectsIndexRoute: typeof ApiProjectsIndexRoute
-  ApiResearchIndexRoute: typeof ApiResearchIndexRoute
   ApiStudyPlansIndexRoute: typeof ApiStudyPlansIndexRoute
   ApiLearningSourcesIngestRoute: typeof ApiLearningSourcesIngestRoute
   ApiLordAgentExecuteRoute: typeof ApiLordAgentExecuteRoute
@@ -1979,7 +1929,6 @@ export interface RootRouteChildren {
   ApiLordVisionScreenRoute: typeof ApiLordVisionScreenRoute
   ApiLordVisionWebcamRoute: typeof ApiLordVisionWebcamRoute
   ApiLordIotDeviceActionRoute: typeof ApiLordIotDeviceActionRoute
-  ApiResearchIdSourcesIndexRoute: typeof ApiResearchIdSourcesIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -2138,13 +2087,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedMemoryRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/mind-graph': {
-      id: '/_authenticated/mind-graph'
-      path: '/mind-graph'
-      fullPath: '/mind-graph'
-      preLoaderRoute: typeof AuthenticatedMindGraphRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
     '/_authenticated/personal-tutor': {
       id: '/_authenticated/personal-tutor'
       path: '/personal-tutor'
@@ -2178,13 +2120,6 @@ declare module '@tanstack/react-router' {
       path: '/progress'
       fullPath: '/progress'
       preLoaderRoute: typeof AuthenticatedProgressRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/research': {
-      id: '/_authenticated/research'
-      path: '/research'
-      fullPath: '/research'
-      preLoaderRoute: typeof AuthenticatedResearchRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/search': {
@@ -2845,13 +2780,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiProjectsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/research/': {
-      id: '/api/research/'
-      path: '/api/research'
-      fullPath: '/api/research/'
-      preLoaderRoute: typeof ApiResearchIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/shared/$token': {
       id: '/api/shared/$token'
       path: '/api/shared/$token'
@@ -3013,13 +2941,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiLordIotDeviceActionRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/research/$id/sources/': {
-      id: '/api/research/$id/sources/'
-      path: '/api/research/$id/sources'
-      fullPath: '/api/research/$id/sources/'
-      preLoaderRoute: typeof ApiResearchIdSourcesIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/study-plans/$id/ai/generate': {
       id: '/api/study-plans/$id/ai/generate'
       path: '/ai/generate'
@@ -3112,13 +3033,11 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedImagesRoute: typeof AuthenticatedImagesRoute
   AuthenticatedLearnRoute: typeof AuthenticatedLearnRoute
   AuthenticatedMemoryRoute: typeof AuthenticatedMemoryRoute
-  AuthenticatedMindGraphRoute: typeof AuthenticatedMindGraphRoute
   AuthenticatedPersonalTutorRoute: typeof AuthenticatedPersonalTutorRoute
   AuthenticatedPlanRoute: typeof AuthenticatedPlanRoute
   AuthenticatedPracticeRoute: typeof AuthenticatedPracticeRoute
   AuthenticatedProductivityRoute: typeof AuthenticatedProductivityRoute
   AuthenticatedProgressRoute: typeof AuthenticatedProgressRoute
-  AuthenticatedResearchRoute: typeof AuthenticatedResearchRoute
   AuthenticatedSearchRoute: typeof AuthenticatedSearchRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
   AuthenticatedStatisticsRoute: typeof AuthenticatedStatisticsRoute
@@ -3153,13 +3072,11 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedImagesRoute: AuthenticatedImagesRoute,
   AuthenticatedLearnRoute: AuthenticatedLearnRoute,
   AuthenticatedMemoryRoute: AuthenticatedMemoryRoute,
-  AuthenticatedMindGraphRoute: AuthenticatedMindGraphRoute,
   AuthenticatedPersonalTutorRoute: AuthenticatedPersonalTutorRoute,
   AuthenticatedPlanRoute: AuthenticatedPlanRoute,
   AuthenticatedPracticeRoute: AuthenticatedPracticeRoute,
   AuthenticatedProductivityRoute: AuthenticatedProductivityRoute,
   AuthenticatedProgressRoute: AuthenticatedProgressRoute,
-  AuthenticatedResearchRoute: AuthenticatedResearchRoute,
   AuthenticatedSearchRoute: AuthenticatedSearchRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
   AuthenticatedStatisticsRoute: AuthenticatedStatisticsRoute,
@@ -3356,7 +3273,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiDashboardsIndexRoute: ApiDashboardsIndexRoute,
   ApiKnowledgeIndexRoute: ApiKnowledgeIndexRoute,
   ApiProjectsIndexRoute: ApiProjectsIndexRoute,
-  ApiResearchIndexRoute: ApiResearchIndexRoute,
   ApiStudyPlansIndexRoute: ApiStudyPlansIndexRoute,
   ApiLearningSourcesIngestRoute: ApiLearningSourcesIngestRoute,
   ApiLordAgentExecuteRoute: ApiLordAgentExecuteRoute,
@@ -3370,7 +3286,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiLordVisionScreenRoute: ApiLordVisionScreenRoute,
   ApiLordVisionWebcamRoute: ApiLordVisionWebcamRoute,
   ApiLordIotDeviceActionRoute: ApiLordIotDeviceActionRoute,
-  ApiResearchIdSourcesIndexRoute: ApiResearchIdSourcesIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

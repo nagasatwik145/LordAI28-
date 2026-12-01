@@ -8,7 +8,6 @@ import {
   fetchCalendar,
   fetchMemory,
   fetchConversations,
-  fetchResearch,
   fetchAI,
   fetchNotifications,
   onDashboardEvent,
@@ -19,7 +18,6 @@ import {
   type DashboardCalendar,
   type DashboardMemory,
   type DashboardConversations,
-  type DashboardResearch,
   type DashboardAI,
   type DashboardNotifications,
 } from "@/lib/dashboard-service";
@@ -67,13 +65,6 @@ const EMPTY_CONVERSATIONS: DashboardConversations = {
   lastActivity: null,
   requiresAuth: false,
 };
-const EMPTY_RESEARCH: DashboardResearch = {
-  current: 0,
-  completed: 0,
-  savedDocuments: 0,
-  total: 0,
-  sessions: [],
-};
 const EMPTY_AI: DashboardAI = {
   openRouterAvailable: false,
   localAvailable: false,
@@ -101,7 +92,6 @@ function invalidateFor(kind: DashboardEventKind, qc: QueryClient, userId: string
     calendar: [["dashboard", "calendar"]],
     memory: [["dashboard", "memory", userId]],
     conversations: [["dashboard", "conversations", userId]],
-    research: [["dashboard", "research"]],
     ai: [["dashboard", "ai"]],
     notifications: [["dashboard", "notifications"]],
   };
@@ -128,7 +118,6 @@ export interface UseDashboardResult extends DashboardData {
   calendarState: SliceState;
   memoryState: SliceState;
   conversationsState: SliceState;
-  researchState: SliceState;
   aiState: SliceState;
   notificationsState: SliceState;
   refetchAll: () => void;
@@ -178,14 +167,6 @@ export function useDashboard(): UseDashboardResult {
     enabled: mounted,
     refetchInterval: 30_000,
     staleTime: 15_000,
-  });
-
-  const research = useQuery({
-    queryKey: ["dashboard", "research"],
-    queryFn: fetchResearch,
-    enabled: mounted,
-    refetchInterval: POLL_MS,
-    staleTime: 10_000,
   });
 
   const ai = useQuery({
@@ -256,7 +237,6 @@ export function useDashboard(): UseDashboardResult {
       calendar: calendar.data ?? EMPTY_CALENDAR,
       memory: memory.data ?? EMPTY_MEMORY,
       conversations: conversations.data ?? EMPTY_CONVERSATIONS,
-      research: research.data ?? EMPTY_RESEARCH,
       ai: ai.data ?? EMPTY_AI,
       notifications: notifications.data ?? EMPTY_NOTIFICATIONS,
       mounted,
@@ -274,11 +254,6 @@ export function useDashboard(): UseDashboardResult {
         isLoading: conversations.isLoading,
         isError: conversations.isError,
         error: conversations.error,
-      },
-      researchState: {
-        isLoading: research.isLoading,
-        isError: research.isError,
-        error: research.error,
       },
       aiState: { isLoading: ai.isLoading, isError: ai.isError, error: ai.error },
       notificationsState: {
@@ -309,10 +284,6 @@ export function useDashboard(): UseDashboardResult {
       conversations.isLoading,
       conversations.isError,
       conversations.error,
-      research.data,
-      research.isLoading,
-      research.isError,
-      research.error,
       ai.data,
       ai.isLoading,
       ai.isError,

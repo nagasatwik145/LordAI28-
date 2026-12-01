@@ -7,15 +7,7 @@ import { getApiBaseUrl } from "@/lib/api-config";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 
 export type DashboardEventKind =
-  | "system"
-  | "tasks"
-  | "calendar"
-  | "memory"
-  | "conversations"
-  | "research"
-  | "ai"
-  | "notifications"
-  | "all";
+  "system" | "tasks" | "calendar" | "memory" | "conversations" | "ai" | "notifications" | "all";
 
 type BusListener = (kind: DashboardEventKind) => void;
 
@@ -78,23 +70,6 @@ export interface DashboardMemory {
   source: "supabase" | "local";
 }
 
-export interface DashboardResearchSession {
-  id: string;
-  title: string;
-  status: "running" | "completed";
-  documents: number;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface DashboardResearch {
-  current: number;
-  completed: number;
-  savedDocuments: number;
-  total: number;
-  sessions: DashboardResearchSession[];
-}
-
 export interface DashboardAIModel {
   id: string;
   label: string;
@@ -150,7 +125,6 @@ export interface DashboardData {
   calendar: DashboardCalendar;
   memory: DashboardMemory;
   conversations: DashboardConversations;
-  research: DashboardResearch;
   ai: DashboardAI;
   notifications: DashboardNotifications;
 }
@@ -409,18 +383,6 @@ export async function fetchMemory(userId: string | null): Promise<DashboardMemor
   };
 }
 
-export async function fetchResearch(): Promise<DashboardResearch> {
-  const raw = store.get<DashboardResearchSession[]>("research-sessions", []);
-  const sessions = [...raw].sort((a, b) => b.updatedAt - a.updatedAt);
-  return {
-    current: sessions.filter((s) => s.status === "running").length,
-    completed: sessions.filter((s) => s.status === "completed").length,
-    savedDocuments: sessions.reduce((sum, s) => sum + s.documents, 0),
-    total: sessions.length,
-    sessions: sessions.slice(0, 10),
-  };
-}
-
 export async function fetchSystem(): Promise<DashboardSystem> {
   const { ok, latencyMs } = await pingBackend();
   const metrics = monitoring.getMetrics();
@@ -523,16 +485,14 @@ export async function fetchNotifications(): Promise<DashboardNotifications> {
 }
 
 export async function fetchDashboard(userId: string | null): Promise<DashboardData> {
-  const [system, tasks, calendar, memory, conversations, research, ai, notifications] =
-    await Promise.all([
-      fetchSystem(),
-      fetchTasks(userId),
-      fetchCalendar(),
-      fetchMemory(userId),
-      fetchConversations(userId),
-      fetchResearch(),
-      fetchAI(),
-      fetchNotifications(),
-    ]);
-  return { system, tasks, calendar, memory, conversations, research, ai, notifications };
+  const [system, tasks, calendar, memory, conversations, ai, notifications] = await Promise.all([
+    fetchSystem(),
+    fetchTasks(userId),
+    fetchCalendar(),
+    fetchMemory(userId),
+    fetchConversations(userId),
+    fetchAI(),
+    fetchNotifications(),
+  ]);
+  return { system, tasks, calendar, memory, conversations, ai, notifications };
 }

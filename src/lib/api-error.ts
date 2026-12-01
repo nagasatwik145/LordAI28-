@@ -20,8 +20,7 @@ export type ApiErrorCode =
   | "INTERNAL_ERROR"
   | "NOT_FOUND"
   | "PRO_REQUIRED"
-  | "REQUEST_CANCELLED"
-  | "RESEARCH_FAILED";
+  | "REQUEST_CANCELLED";
 
 export interface ProviderStatus {
   provider: string;

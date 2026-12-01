@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { detectMemories } from "./detector";
 import { retrieveMemories } from "./retrieval";
 import { isMemoryActive, isMemoryEnabled, type MemoryRecord } from "./types";
-import { arePossibleDuplicates } from "./graph";
+import { arePossibleDuplicates } from "./duplicates";
 
 vi.mock("./embeddings", () => ({
   embed: vi.fn(async () => {

@@ -26,7 +26,7 @@ import {
   type MemorySource,
 } from "./types";
 import { embed } from "./embeddings";
-import { arePossibleDuplicates } from "./graph";
+import { arePossibleDuplicates } from "./duplicates";
 import { invalidateBrainContextCache } from "@/lib/brain/context-cache";
 import type { Database } from "@/integrations/supabase/types";
 

@@ -9,7 +9,7 @@ export const Route = createFileRoute("/api/canvas/stream")({
   server: {
     middleware: [requireSupabaseRequestAuth],
     handlers: {
-      POST: async ({ context, request }) => {
+      POST: async ({ context, request }: { context?: unknown; request: Request }) => {
         try {
           const authContext = context as { userId?: string } | undefined;
           const userId = authContext?.userId;
@@ -60,7 +60,6 @@ export const Route = createFileRoute("/api/canvas/stream")({
             note: "You are a note-taking assistant. Produce concise, well-organized notes.",
             study_guide:
               "You are an educational content expert. Produce comprehensive study guides.",
-            research_report: "You are a research analyst. Produce thorough research reports.",
           };
 
           const systemPrompt = systemPrompts[artifactType] ?? systemPrompts.markdown;

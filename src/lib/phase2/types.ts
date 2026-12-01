@@ -50,8 +50,7 @@ export type ArtifactType =
   | "flowchart"
   | "mind_map"
   | "note"
-  | "study_guide"
-  | "research_report";
+  | "study_guide";
 
 export interface ArtifactVersion {
   id: string;
@@ -80,7 +79,7 @@ export interface CanvasArtifact extends Phase2Entity {
 export interface ContextStrategy {
   id: string;
   name: string;
-  mode: "chat" | "study" | "coding" | "research" | "planning" | "writing";
+  mode: "chat" | "study" | "coding" | "planning" | "writing";
   tokenBudget: number;
   memoryWeight: number;
   knowledgeWeight: number;
@@ -232,7 +231,7 @@ export interface AssistantDefinition {
   userId: UserId;
   name: string;
   description: string;
-  type: "research" | "coding" | "writing" | "study" | "planner" | "document" | "debug";
+  type: "coding" | "writing" | "study" | "planner" | "document" | "debug";
   systemPrompt: string;
   capabilities: string[];
   isDefault: boolean;

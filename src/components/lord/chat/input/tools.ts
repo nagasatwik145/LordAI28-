@@ -2,7 +2,6 @@ import {
   Image as ImageIcon,
   PenTool,
   Globe,
-  Microscope,
   Code2,
   GraduationCap,
   Layers,
@@ -38,12 +37,6 @@ export const TOOLS: ToolDef[] = [
     label: "Web Search",
     description: "Search the live web",
     icon: Globe,
-  },
-  {
-    id: "deep-research",
-    label: "Deep Research",
-    description: "In-depth research reports",
-    icon: Microscope,
   },
   {
     id: "code-mode",

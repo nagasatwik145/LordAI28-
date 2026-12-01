@@ -89,6 +89,10 @@ import {
 } from "@/components/ui/sheet";
 import { parseLordError, formatUserFacingError, type LordError } from "@/lib/lord-error";
 import { getSafeErrorMessage } from "@/lib/api-error";
+import {
+  countDeletedConversations,
+  prepareBulkConversationDelete,
+} from "@/lib/conversation-selection";
 import { useMessageRealtime } from "@/lib/realtime/use-realtime-sync";
 import { createClientTag, markClientTagSent } from "@/lib/realtime/client-tag";
 import {
@@ -1405,6 +1409,61 @@ function ChatPage() {
       }
     },
   });
+
+  const deleteManyMutation = useMutation({
+    mutationFn: async (ids: string[]) => {
+      const prepared = prepareBulkConversationDelete(ids);
+      if (prepared.databaseIds.length === 0) return { deletedIds: [] as string[] };
+      // RLS and the explicit owner predicate scope this one atomic delete to the
+      // signed-in user's rows. The database FK cascades each row's messages.
+      const { data, error } = await supabase
+        .from("conversations")
+        .delete()
+        .in("id", prepared.databaseIds)
+        .eq("user_id", userId)
+        .select("id");
+      if (error) throw error;
+      return { deletedIds: (data ?? []).map((row) => row.id) };
+    },
+    onMutate: async (ids) => {
+      await qc.cancelQueries({ queryKey: conversationsQueryKey });
+      const previous = qc.getQueryData<ConversationRow[]>(conversationsQueryKey);
+      const previousMessages = new Map<string, MessageRow[] | undefined>();
+      for (const id of ids) {
+        await qc.cancelQueries({ queryKey: ["messages", id] });
+        previousMessages.set(id, qc.getQueryData<MessageRow[]>(["messages", id]));
+        qc.removeQueries({ queryKey: ["messages", id] });
+        cancelTitleGeneration(id);
+      }
+      qc.setQueryData<ConversationRow[]>(conversationsQueryKey, (old) =>
+        (old ?? []).filter((conversation) => !ids.includes(conversation.id)),
+      );
+      return { previous, previousMessages, ids };
+    },
+    onError: (_error, _ids, context) => {
+      if (context?.previous) qc.setQueryData(conversationsQueryKey, context.previous);
+      for (const [id, messages] of context?.previousMessages ?? []) {
+        if (messages) qc.setQueryData(["messages", id], messages);
+      }
+    },
+    onSuccess: (_result, ids) => {
+      qc.invalidateQueries({ queryKey: conversationsQueryKey, exact: true });
+      if (conversationId && ids.includes(conversationId)) {
+        startNewChat();
+        setMobileHistoryOpen(false);
+      }
+    },
+  });
+
+  const deleteManyConversations = async (ids: string[]): Promise<number> => {
+    if (busy && conversationId && ids.includes(conversationId)) {
+      throw new Error("Stop or wait for the current response before deleting the active chat.");
+    }
+    const result = await deleteManyMutation.mutateAsync(ids);
+    // Rows concurrently deleted elsewhere are already gone and do not count as
+    // failures. Optimistic rows are removed locally without a database request.
+    return countDeletedConversations(ids, result.deletedIds ?? []);
+  };
 
   // Pin / unpin. Optimistic: the row flips `pinned` + `pinned_at` immediately so
   // the conversation jumps to/ from the PINNED section without a network wait.
@@ -3008,12 +3067,12 @@ function ChatPage() {
                         <Globe2 className="h-3.5 w-3.5 shrink-0" />
                         <span>
                           {researchStatus.status === "complete"
-                            ? `Research completed · ${researchStatus.verifiedPageCount} page${researchStatus.verifiedPageCount === 1 ? "" : "s"} accessed`
+                            ? `Web search completed · ${researchStatus.verifiedPageCount} page${researchStatus.verifiedPageCount === 1 ? "" : "s"} accessed`
                             : researchStatus.status === "partial"
-                              ? `Research partial · ${researchStatus.verifiedPageCount} of ${researchStatus.sourceCount} source pages accessed; other results are snippets only`
+                              ? `Web search partial · ${researchStatus.verifiedPageCount} of ${researchStatus.sourceCount} source pages accessed; other results are snippets only`
                               : researchStatus.status === "no-results"
                                 ? "No usable search results; current claims were not verified"
-                                : "Live research unavailable; current claims were not verified"}
+                                : "Live web search unavailable; current claims were not verified"}
                         </span>
                         {researchStatus.status !== "complete" && (
                           <button
@@ -3021,7 +3080,7 @@ function ChatPage() {
                             onClick={() => void regenerateLast()}
                             className="rounded-md border border-current/30 px-2 py-1 font-medium hover:bg-white/5"
                           >
-                            Retry research
+                            Retry web search
                           </button>
                         )}
                       </div>
@@ -3251,6 +3310,7 @@ function ChatPage() {
                   }
                   deleteMutation.mutate(id);
                 }}
+                onDeleteMany={deleteManyConversations}
                 onRename={(id, title) => renameMutation.mutate({ id, title })}
                 onPin={(id, pinned) => pinMutation.mutate({ id, pinned })}
                 onFavorite={(id, favorite) => favoriteMutation.mutate({ id, favorite })}
@@ -3655,6 +3715,7 @@ function ChatPage() {
                   }
                   deleteMutation.mutate(id);
                 }}
+                onDeleteMany={deleteManyConversations}
                 onRename={(id, title) => renameMutation.mutate({ id, title })}
                 onPin={(id, pinned) => pinMutation.mutate({ id, pinned })}
                 onFavorite={(id, favorite) => favoriteMutation.mutate({ id, favorite })}
@@ -3815,7 +3876,7 @@ function EmptyState({ onPick }: { onPick: (s: string) => void }) {
     "Summarize the key ideas in Sapiens.",
     "Plan a 7-day deep work schedule.",
     "Explain async/await in TypeScript with a code example.",
-    "Give me a research brief on quantum computing.",
+    "Explain quantum computing in simple terms.",
   ];
   return (
     <div className="flex h-full flex-col items-center justify-center px-4 text-center">

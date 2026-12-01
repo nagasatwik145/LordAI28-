@@ -420,9 +420,9 @@ export function FeatureBentoGrid() {
     {
       icon: FileText,
       tag: "UNDERSTAND",
-      title: "Documents & Research",
+      title: "Documents",
       description:
-        "Ask questions about uploaded material, create study aids, or configure focused web research.",
+        "Ask questions about uploaded material, create study aids, and analyze documents.",
       href: "/documents",
     },
     {
@@ -436,9 +436,9 @@ export function FeatureBentoGrid() {
     {
       icon: BrainCircuit,
       tag: "REFLECT",
-      title: "Memory & Mind Graph",
+      title: "Memory & Knowledge",
       description:
-        "Review saved memories and explore the relationships LORD has recorded across supported workspaces.",
+        "Review saved memories, manage preferences, and see knowledge sources LORD can use.",
       href: "/memory",
     },
     {
@@ -506,7 +506,7 @@ export function FeatureBentoGrid() {
       tag: "CREATE",
       title: "AI Canvas",
       description:
-        "Draft and revise AI-generated documents, code, tables, flowcharts, mind maps, notes, and study or research artifacts; copy or export supported formats.",
+        "Draft and revise AI-generated documents, code, tables, flowcharts, mind maps, notes, and study artifacts; copy or export supported formats.",
       href: "/canvas",
     },
     {
@@ -662,9 +662,9 @@ function ProductivitySection() {
           <p>Track priorities, due times, events, and completion.</p>
         </div>
         <div>
-          <Search />
-          <b>Research & review</b>
-          <p>Use focused research and document-based study aids.</p>
+          <FileText />
+          <b>Document review</b>
+          <p>Review documents and create study aids from their content.</p>
         </div>
         <div>
           <Network />

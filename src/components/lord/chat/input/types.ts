@@ -13,7 +13,6 @@ export type ToolId =
   | "create-image"
   | "canvas"
   | "web-search"
-  | "deep-research"
   | "code-mode"
   | "study-mode"
   | "flashcards"

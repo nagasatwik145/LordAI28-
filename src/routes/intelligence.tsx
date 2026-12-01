@@ -301,7 +301,7 @@ const intelNodes: Array<{
     id: "sources",
     label: "Web sources",
     detail:
-      "Explicit web search, Reality Check and research flows can call the server-side Tavily integration. Search limits and provider availability apply.",
+      "Explicit web search and Reality Check flows can call the server-side Tavily integration. Search limits and provider availability apply.",
     icon: Search,
   },
   {
@@ -431,7 +431,7 @@ export function ArchitectureSection() {
           </h2>
         </div>
         <p>
-          This is the current chat path, simplified. Research and tool workflows have their own
+          This is the current chat path, simplified. Web search and tool workflows have their own
           guarded routes; the diagram does not imply that every turn runs every step.
         </p>
       </div>
@@ -459,7 +459,7 @@ export function ArchitectureSection() {
           <Network size={14} /> Account memory and project context are optional
         </span>
         <span>
-          <Search size={14} /> Tavily lookup runs only for selected research paths
+          <Search size={14} /> Tavily lookup runs only for selected web-search paths
         </span>
         <span>
           <ShieldCheck size={14} /> LORD agent tools use a separate confirmation flow
@@ -563,20 +563,6 @@ function CapabilitiesSection({
         />
         <CapabilitySection
           index="05"
-          eyebrow="DEEP RESEARCH"
-          title="Gather evidence before writing the report."
-          body="The authenticated Deep Research route asks the model to plan a small set of queries, searches Tavily, retrieves accessible pages, deduplicates sources, and synthesizes a saved report. The feature requires server-side OpenRouter and Tavily credentials and is rate-limited; a failed search is surfaced as unavailable or partial."
-          points={[
-            "Up to three planned queries per research run",
-            "Search results and retrieved pages are distinguished",
-            "Partial research is labeled rather than presented as complete",
-          ]}
-          visual={<ResearchFlowVisual />}
-          actionLabel="Sign in to explore Research"
-          to="/research"
-        />
-        <CapabilitySection
-          index="06"
           eyebrow="MULTIMODAL INPUT"
           title="Bring an image or PDF into the question."
           body="Chat accepts image and PDF attachments when the selected model is marked for vision and the account can use it. The server rejects unsupported model/file combinations and caps a request at four files with a bounded payload. OCR is not enabled as a general chat capability."
@@ -592,7 +578,7 @@ function CapabilitiesSection({
           busy={busy}
         />
         <CapabilitySection
-          index="07"
+          index="06"
           eyebrow="INTELLIGENT TOOLS"
           title="Actions pass through a permission layer."
           body="The LORD agent is a separate Command Center workflow: it plans steps from a registered tool catalog and applies risk and permission checks before execution. Some write actions require explicit confirmation. This is distinct from ordinary chat, whose function-calling flag is currently off."
@@ -606,7 +592,7 @@ function CapabilitiesSection({
           to="/command-center"
         />
         <CapabilitySection
-          index="08"
+          index="07"
           eyebrow="PERSONALIZATION"
           title="Tune the assistant to your workflow."
           body="Account settings include a default response mode, Fish Audio voice selection, speech speed, auto-speak, and memory and personalization controls. LORD uses those saved preferences where the related feature is active; settings do not guarantee that an external provider is available."
@@ -755,43 +741,6 @@ function MemoryRetrievalVisual() {
   );
 }
 
-function ResearchFlowVisual() {
-  return (
-    <div className="research-visual">
-      <div className="visual-caption">
-        <span /> RESEARCH PIPELINE
-      </div>
-      <div className="research-radar">
-        <div className="radar-ring ring-a" />
-        <div className="radar-ring ring-b" />
-        <div className="radar-center">
-          <Search size={22} />
-        </div>
-        <i />
-        <i />
-        <i />
-      </div>
-      <div className="research-source-stack">
-        <div>
-          <span>01</span> Query plan <Check size={12} />
-        </div>
-        <div>
-          <span>02</span> Tavily search <Check size={12} />
-        </div>
-        <div>
-          <span>03</span> Page retrieval <Activity size={12} />
-        </div>
-        <div>
-          <span>04</span> Synthesis + status <ArrowRight size={12} />
-        </div>
-      </div>
-      <small className="research-footnote">
-        Sources can be partial when search or retrieval fails.
-      </small>
-    </div>
-  );
-}
-
 function MultimodalVisual() {
   return (
     <div className="multimodal-visual">
@@ -931,14 +880,6 @@ function LiveExploration({
       action: "Open Voice demo",
     },
     {
-      id: "research",
-      title: "Explore research",
-      text: "Deep Research is account-protected and depends on Tavily and OpenRouter server configuration.",
-      icon: Search,
-      path: null,
-      action: "Sign in to explore",
-    },
-    {
       id: "tools",
       title: "See permissioned tools",
       text: "Command Center workflows require an account and can ask before actions run.",
@@ -957,7 +898,7 @@ function LiveExploration({
             See the real flow. <span>No simulated answers.</span>
           </>
         }
-        description="Choose an experience to open the existing LORD application. Guest access includes Chat and Voice; research, memory, and tool workflows need an account."
+        description="Choose an experience to open the existing LORD application. Guest access includes Chat and Voice; memory and tool workflows need an account."
       />
       <div className="live-demo-layout">
         <div className="live-demo-options" role="tablist" aria-label="LORD Intelligence demos">

@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Plus, FolderPlus, Search } from "lucide-react";
+import { Plus, FolderPlus, Search, Trash2, X, CheckSquare } from "lucide-react";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { HudPanel } from "../HudPanel";
 import {
@@ -30,6 +31,11 @@ import { FolderDialog } from "./FolderDialog";
 import { SortableRootConversations } from "./SortableRootConversations";
 import { useReorderConversations } from "@/hooks/use-reorder-conversations";
 import {
+  getVisibleSelectionIds,
+  setVisibleConversationSelection,
+  toggleConversationSelection,
+} from "@/lib/conversation-selection";
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -49,6 +55,7 @@ interface FolderSidebarProps {
   onSelect: (id: string) => void;
   onNew: () => void;
   onDelete: (id: string) => void;
+  onDeleteMany: (ids: string[]) => Promise<number>;
   onRename: (id: string, title: string) => void;
   onPin: (id: string, pinned: boolean) => void;
   onFavorite: (id: string, favorite: boolean) => void;
@@ -72,6 +79,7 @@ export function FolderSidebar({
   onSelect,
   onNew,
   onDelete,
+  onDeleteMany,
   onRename,
   onPin,
   onFavorite,
@@ -93,6 +101,10 @@ export function FolderSidebar({
   const [focusIndex, setFocusIndex] = useState<number>(-1);
   const [dragFolderId, setDragFolderId] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deleteManyOpen, setDeleteManyOpen] = useState(false);
+  const [deletingMany, setDeletingMany] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
   const mutationOpts: FolderMutationsOptions = useMemo(
@@ -119,6 +131,59 @@ export function FolderSidebar({
     () => searchFoldersAndConversations(folders, conversations, search),
     [folders, conversations, search],
   );
+  const selectableConversations = useMemo(
+    () =>
+      search
+        ? conversations.filter((conversation) => searchResult.conversationIds.has(conversation.id))
+        : conversations,
+    [conversations, search, searchResult.conversationIds],
+  );
+  const selectableIds = useMemo(
+    () => selectableConversations.map((conversation) => conversation.id),
+    [selectableConversations],
+  );
+  const visibleSelectedIds = useMemo(
+    () =>
+      getVisibleSelectionIds(
+        selectedIds,
+        conversations.map((conversation) => conversation.id),
+      ),
+    [conversations, selectedIds],
+  );
+
+  useEffect(() => {
+    setSelectedIds((ids) =>
+      ids.filter((id) => conversations.some((conversation) => conversation.id === id)),
+    );
+  }, [conversations]);
+
+  const exitSelectionMode = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedIds([]);
+    setDeleteManyOpen(false);
+  }, []);
+  const confirmDeleteMany = useCallback(async () => {
+    if (visibleSelectedIds.length === 0 || deletingMany) return;
+    setDeletingMany(true);
+    try {
+      const deletedCount = await onDeleteMany(visibleSelectedIds);
+      toast.success(
+        deletedCount === visibleSelectedIds.length
+          ? `${deletedCount} ${deletedCount === 1 ? "conversation" : "conversations"} deleted.`
+          : `${deletedCount} deleted. Others were already removed.`,
+      );
+      exitSelectionMode();
+    } catch (error) {
+      toast.error("Couldn't delete the selected conversations.", {
+        description:
+          error instanceof Error
+            ? error.message
+            : "Please try again after stopping any active response.",
+      });
+    } finally {
+      setDeletingMany(false);
+    }
+  }, [deletingMany, exitSelectionMode, onDeleteMany, visibleSelectedIds]);
 
   // Auto-expand folders that contain a search match.
   const effectiveExpanded = useMemo(() => {
@@ -405,6 +470,66 @@ export function FolderSidebar({
         New Chat
       </button>
 
+      <div className="flex items-center justify-between gap-2">
+        {selectionMode ? (
+          <>
+            <span className="min-w-0 truncate text-xs text-muted-foreground" aria-live="polite">
+              {visibleSelectedIds.length} selected
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedIds((ids) =>
+                    setVisibleConversationSelection(
+                      ids,
+                      selectableIds,
+                      !selectableIds.every((id) => ids.includes(id)),
+                    ),
+                  )
+                }
+                className="min-h-10 rounded-lg px-2 text-xs text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70"
+              >
+                {selectableIds.length > 0 && selectableIds.every((id) => selectedIds.includes(id))
+                  ? "Deselect all"
+                  : "Select all"}
+              </button>
+              <button
+                type="button"
+                onClick={exitSelectionMode}
+                className="grid h-10 w-10 place-items-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70"
+                aria-label="Cancel selection"
+                title="Cancel"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </>
+        ) : (
+          <span className="text-xs text-muted-foreground">Chat history</span>
+        )}
+        {!selectionMode && conversations.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setSelectionMode(true)}
+            className="ml-auto flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70"
+          >
+            <CheckSquare className="h-3.5 w-3.5" /> Select
+          </button>
+        )}
+      </div>
+
+      {selectionMode && (
+        <button
+          type="button"
+          disabled={visibleSelectedIds.length === 0 || deletingMany}
+          onClick={() => setDeleteManyOpen(true)}
+          className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-destructive px-3 py-2 text-sm font-semibold text-destructive-foreground transition hover:bg-destructive/90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/70"
+        >
+          <Trash2 className="h-4 w-4" /> Delete selected ({visibleSelectedIds.length})
+        </button>
+      )}
+
       <div className="relative">
         <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
         <input
@@ -421,7 +546,37 @@ export function FolderSidebar({
         onKeyDown={onKeyDownNav}
         tabIndex={-1}
       >
-        {folders.length === 0 && rootConversations.length === 0 ? (
+        {selectionMode ? (
+          selectableConversations.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted-foreground">
+              {search ? "No matching conversations" : "No conversations available"}
+            </p>
+          ) : (
+            <ul className="space-y-1" aria-label="Select conversations to delete">
+              {selectableConversations.map((conversation) => {
+                const checked = selectedIds.includes(conversation.id);
+                return (
+                  <li key={conversation.id}>
+                    <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border border-border/50 bg-background/30 px-3 py-2 text-sm hover:bg-muted/60">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedIds((ids) => toggleConversationSelection(ids, conversation.id))
+                        }
+                        aria-label={`Select ${conversation.title || "Untitled conversation"}`}
+                        className="h-4 w-4 shrink-0 accent-primary"
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {conversation.title || "Untitled conversation"}
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          )
+        ) : folders.length === 0 && rootConversations.length === 0 ? (
           <p className="py-6 text-center text-xs text-muted-foreground">
             {search ? "No matches" : "No conversations yet"}
           </p>
@@ -524,6 +679,36 @@ export function FolderSidebar({
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               Delete Chat
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog
+        open={deleteManyOpen}
+        onOpenChange={(open) => !deletingMany && setDeleteManyOpen(open)}
+      >
+        <AlertDialogContent className="border-white/10 bg-[#11151d] text-foreground">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Delete {visibleSelectedIds.length}{" "}
+              {visibleSelectedIds.length === 1 ? "conversation" : "conversations"}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently deletes the selected conversations and their messages. This action
+              cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingMany}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deletingMany || visibleSelectedIds.length === 0}
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmDeleteMany();
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {deletingMany ? "Deleting…" : "Delete selected"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -6,7 +6,6 @@ const entries = [
   "/chat",
   "/study",
   "/productivity",
-  "/research",
   "/memory",
   "/documents",
   "/settings",
@@ -15,7 +14,7 @@ const entries = [
 export const Route = createFileRoute("/sitemap.xml")({
   server: {
     handlers: {
-      GET: async ({ request }) => {
+      GET: async ({ request }: { request: Request }) => {
         const baseUrl = new URL(request.url).origin;
         const urls = entries.map((path) => `  <url>\n    <loc>${baseUrl}${path}</loc>\n  </url>`);
         return new Response(

@@ -25,6 +25,7 @@ import { HudPanel } from "@/components/lord/HudPanel";
 import { supabase } from "@/integrations/supabase/client";
 import { emitDashboardEvent } from "@/lib/dashboard-service";
 import { cn } from "@/lib/utils";
+import { useKnowledgeSources } from "@/lib/brain/knowledge";
 import {
   MEMORY_CATEGORIES,
   MEMORY_CATEGORY_LABELS,
@@ -47,7 +48,7 @@ export const Route = createFileRoute("/_authenticated/memory")({
   component: MemoryPage,
 });
 
-type Filter = "all" | MemoryCategory;
+type Filter = "all" | "suggested" | MemoryCategory;
 
 const CATEGORY_STYLES: Record<MemoryCategory, string> = {
   profile: "border-amber-500/30 bg-amber-500/10 text-amber-300",
@@ -65,6 +66,11 @@ function MemoryPage() {
 
   const { data: memories = [], isLoading, error } = useMemories(user.id);
   const { data: settings } = useMemorySettings(user.id);
+  const {
+    data: knowledgeSources = [],
+    isLoading: knowledgeLoading,
+    error: knowledgeError,
+  } = useKnowledgeSources(user.id, null);
 
   const addMutation = useAddMemory(user.id);
   const updateMutation = useUpdateMemory(user.id);
@@ -87,7 +93,13 @@ function MemoryPage() {
   const filtered = useMemo(
     () =>
       memories
-        .filter((m) => filter === "all" || m.category === filter)
+        .filter((m) =>
+          filter === "all"
+            ? true
+            : filter === "suggested"
+              ? m.confirmation_status === "suggested"
+              : m.category === filter,
+        )
         .filter((m) => !search || m.content.toLowerCase().includes(search.toLowerCase()))
         .sort(
           (a, b) =>
@@ -162,6 +174,11 @@ function MemoryPage() {
     }
   };
 
+  const rejectSuggestion = async (m: MemoryRecord) => {
+    if (!confirm("Reject and remove this memory suggestion?")) return;
+    await remove(m.id);
+  };
+
   const clearAll = async () => {
     if (!confirm("Delete ALL your memories? This cannot be undone.")) return;
     try {
@@ -223,7 +240,7 @@ function MemoryPage() {
       <div className="mb-5 flex items-end justify-between gap-3">
         <div className="min-w-0">
           <h1 className="truncate font-display text-2xl tracking-wide gradient-text text-glow sm:text-3xl">
-            Memory
+            Memory &amp; Knowledge
           </h1>
           <p className="truncate text-sm text-muted-foreground">
             LORD remembers what matters · {memories.length} stored · {user.email}
@@ -394,7 +411,7 @@ function MemoryPage() {
         </div>
 
         <HudPanel
-          title="Vault"
+          title="Saved memories"
           action={
             <div className="relative">
               <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -408,7 +425,7 @@ function MemoryPage() {
           }
         >
           <div className="mb-3 flex flex-wrap gap-1">
-            {(["all", ...MEMORY_CATEGORIES] as const).map((c) => (
+            {(["all", "suggested", ...MEMORY_CATEGORIES] as const).map((c) => (
               <button
                 key={c}
                 onClick={() => setFilter(c)}
@@ -419,8 +436,12 @@ function MemoryPage() {
                     : "border border-border text-muted-foreground hover:text-primary",
                 )}
               >
-                {c}
-                <span className="ml-1 opacity-60">{counts[c] ?? 0}</span>
+                {c === "suggested" ? "Suggestions" : c}
+                <span className="ml-1 opacity-60">
+                  {c === "suggested"
+                    ? memories.filter((m) => m.confirmation_status === "suggested").length
+                    : (counts[c] ?? 0)}
+                </span>
               </button>
             ))}
           </div>
@@ -432,7 +453,9 @@ function MemoryPage() {
             <p className="text-sm text-muted-foreground">
               {memories.length === 0
                 ? "No memories yet. Tell LORD something about yourself, or add one above."
-                : "No memories match your filter."}
+                : filter === "suggested"
+                  ? "No pending suggestions to review."
+                  : "No memories match your search or filter."}
             </p>
           ) : (
             <ul className="space-y-2">
@@ -498,14 +521,26 @@ function MemoryPage() {
                             )}
                           </button>
                           {m.confirmation_status === "suggested" && (
-                            <button
-                              onClick={() => void approveMemory(m)}
-                              className="text-muted-foreground hover:text-primary"
-                              aria-label="Approve memory"
-                              title="Approve memory captured from chat"
-                            >
-                              <Check className="h-4 w-4" />
-                            </button>
+                            <>
+                              <button
+                                onClick={() => void approveMemory(m)}
+                                disabled={updateMutation.isPending}
+                                className="text-muted-foreground hover:text-primary disabled:opacity-50"
+                                aria-label="Approve memory"
+                                title="Approve memory captured from chat"
+                              >
+                                <Check className="h-4 w-4" />
+                              </button>
+                              <button
+                                onClick={() => void rejectSuggestion(m)}
+                                disabled={deleteMutation.isPending}
+                                className="text-muted-foreground hover:text-destructive disabled:opacity-50"
+                                aria-label="Reject suggestion"
+                                title="Reject suggestion"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </>
                           )}
                           <button
                             onClick={() => void togglePersonalization(m)}
@@ -583,6 +618,46 @@ function MemoryPage() {
           )}
         </HudPanel>
       </div>
+      <HudPanel title="Knowledge sources" className="mt-4">
+        <p className="mb-3 text-xs text-muted-foreground">
+          Sources saved to your account for project context. Existing indexed records remain
+          available to LORD.
+        </p>
+        {knowledgeLoading ? (
+          <p className="text-sm text-muted-foreground">Loading knowledge sources…</p>
+        ) : knowledgeError ? (
+          <p className="text-sm text-destructive">Couldn’t load knowledge sources.</p>
+        ) : knowledgeSources.filter(
+            (source) =>
+              !search ||
+              `${source.name} ${source.sourceType}`.toLowerCase().includes(search.toLowerCase()),
+          ).length === 0 ? (
+          <p className="text-sm text-muted-foreground">No knowledge sources found.</p>
+        ) : (
+          <ul className="divide-y divide-border/40">
+            {knowledgeSources
+              .filter(
+                (source) =>
+                  !search ||
+                  `${source.name} ${source.sourceType}`
+                    .toLowerCase()
+                    .includes(search.toLowerCase()),
+              )
+              .map((source) => (
+                <li
+                  key={source.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2"
+                >
+                  <span className="min-w-0 truncate text-sm">{source.name}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {source.projectId ? "Project source" : "Account source"} ·{" "}
+                    {source.isIndexed ? "Ready" : source.processingStatus}
+                  </span>
+                </li>
+              ))}
+          </ul>
+        )}
+      </HudPanel>
     </AppShell>
   );
 }

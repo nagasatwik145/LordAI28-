@@ -137,7 +137,6 @@ function getVoicePageContext(pathname: string) {
     documents: "Documents",
     command: "Command Center",
     projects: "Projects",
-    research: "Research",
   };
   return section ? `LORD AI section: ${labels[section] ?? "Workspace"}` : "LORD AI dashboard";
 }

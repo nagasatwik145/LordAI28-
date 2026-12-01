@@ -47,18 +47,6 @@ export const CONTEXT_STRATEGIES: Record<string, ContextStrategy> = {
     similarityWeight: 0.35,
     compressionRatio: 0.4,
   },
-  research: {
-    id: "research",
-    name: "Research",
-    mode: "research",
-    tokenBudget: 2000,
-    memoryWeight: 0.1,
-    knowledgeWeight: 0.4,
-    recencyWeight: 0.1,
-    importanceWeight: 0.1,
-    similarityWeight: 0.3,
-    compressionRatio: 0.6,
-  },
   planning: {
     id: "planning",
     name: "Planning",

@@ -32,7 +32,6 @@ import type {
   DashboardTasks,
   DashboardCalendar,
   DashboardMemory,
-  DashboardResearch,
   DashboardNotifications,
 } from "@/lib/dashboard-service";
 
@@ -407,61 +406,6 @@ export function ConversationsWidget({ data, state }: PanelProps<DashboardConvers
       </PulseOnChange>
       <Link to="/chat" className="mt-3 inline-block text-xs text-primary hover:underline">
         Open Chat →
-      </Link>
-    </HudPanel>
-  );
-}
-
-export function ResearchWidget({ data, state }: PanelProps<DashboardResearch>) {
-  if (state.isError)
-    return (
-      <HudPanel title="Research" subtitle="Deep dives">
-        <WidgetError />
-      </HudPanel>
-    );
-  if (state.isLoading)
-    return (
-      <HudPanel title="Research" subtitle="Deep dives">
-        <SkeletonRows rows={3} />
-      </HudPanel>
-    );
-  return (
-    <HudPanel title="Research" subtitle="Deep dives">
-      <PulseOnChange value={`${data.current}-${data.completed}-${data.savedDocuments}`}>
-        <div className="grid grid-cols-3 gap-2">
-          <Metric
-            value={data.current}
-            label="Running"
-            tone={data.current > 0 ? "warning" : undefined}
-          />
-          <Metric value={data.completed} label="Completed" tone="success" />
-          <Metric value={data.savedDocuments} label="Docs" />
-        </div>
-        {data.sessions.length > 0 && (
-          <ul className="mt-3 space-y-1">
-            {data.sessions.slice(0, 3).map((s) => (
-              <li
-                key={s.id}
-                className="flex items-center justify-between gap-2 rounded-md border border-border/40 bg-background/30 px-3 py-1.5 text-xs"
-              >
-                <span className="truncate">{s.title}</span>
-                <span
-                  className={cn(
-                    "shrink-0 rounded px-1.5 py-0.5 text-[9px] uppercase tracking-wider",
-                    s.status === "running"
-                      ? "bg-primary/15 text-primary"
-                      : "bg-muted text-muted-foreground",
-                  )}
-                >
-                  {s.status}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </PulseOnChange>
-      <Link to="/documents" className="mt-3 inline-block text-xs text-primary hover:underline">
-        Open Research →
       </Link>
     </HudPanel>
   );

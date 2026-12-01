@@ -15,7 +15,7 @@ export function EmptyState({ onPick }: { onPick: (s: string) => void }) {
     "Summarize the key ideas in Sapiens.",
     "Plan a 7-day deep work schedule.",
     "Explain async/await in TypeScript with a code example.",
-    "Give me a research brief on quantum computing.",
+    "Explain quantum computing in simple terms.",
   ];
   return (
     <div className="flex h-full flex-col items-center justify-center px-4 text-center">
